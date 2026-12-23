@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "slug": "agent-swarm-architecture",
+  "title": "Multi-Agent Swarm Architecture",
+  "subtitle": "Coordinator fan-out, isolated worker lanes, adversarial reviewer feedback loop, and latency graphs.",
+  "aspectRatio": "16:9",
+  "canvasBackground": "#050806",
+  "frameWidth": 1920,
+  "frameHeight": 1080,
+  "createdAt": "2026-12-23T20:12:14.322Z",
+  "updatedAt": "2026-12-23T20:12:14.322Z",
+  "scenes": [
+    {
+      "id": "scene-01-swarm",
+      "frameId": "frame-01",
+      "title": "Multi-Agent Swarm",
+      "durationSec": 55,
+      "hookLine": "Instead of stuffing one agent with everything, one coordinator fans out work to parallel specialists with clean context.",
+      "talkingPoints": [
+        "Shared skill on the left gives every worker the same taste and rules",
+        "Three clean-context agents build API, Data, and Tests simultaneously",
+        "Reviewer gates the output — coral arrow sends issues right back"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Workers",
+          "value": "3 parallel"
+        },
+        {
+          "label": "Gate",
+          "value": "1 reviewer"
+        }
+      ],
+      "visualCue": "Trace the coral feedback arc back to Agent 1"
+    },
+    {
+      "id": "scene-02-latency",
+      "frameId": "frame-02",
+      "title": "Why Parallel Wins",
+      "durationSec": 50,
+      "hookLine": "Watch what happens to wall-clock time once independent tasks stop waiting in a single-file line.",
+      "talkingPoints": [
+        "Coral curve: one serial thread accumulates every detour and delay",
+        "Mint curve: parallel lanes flatten total delivery drastically",
+        "Rule: parallelize independent files, serialize shared contracts"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Speedup",
+          "value": "2.7×"
+        },
+        {
+          "label": "Bottleneck",
+          "value": "Merge step"
+        }
+      ],
+      "visualCue": "Let the area graph loop gently while talking through the gap"
+    },
+    {
+      "id": "scene-03-context",
+      "frameId": "frame-03",
+      "title": "Isolated Context Beats Noise",
+      "durationSec": 45,
+      "hookLine": "Context pollution is the silent killer of long AI coding sessions.",
+      "talkingPoints": [
+        "Left: one massive thread fills up with stale diffs and dead ends",
+        "Right: scoped briefs hand each worker only what it owns",
+        "Less noise equals fewer hallucinations and cleaner edits"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Thread noise",
+          "value": "94% → 16%"
+        },
+        {
+          "label": "Signal",
+          "value": "34% → 91%"
+        }
+      ],
+      "visualCue": "Highlight the green signal bar at the bottom right"
+    },
+    {
+      "id": "scene-04-guardrails",
+      "frameId": "frame-04",
+      "title": "Three Guardrails",
+      "durationSec": 50,
+      "hookLine": "Parallelism without guardrails is just faster chaos — lock down these three rules first.",
+      "talkingPoints": [
+        "Strict file ownership prevents two agents colliding",
+        "Automated typecheck and tests gate every handoff",
+        "Short scoped briefs keep token cost predictable"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Conflicts",
+          "value": "0"
+        },
+        {
+          "label": "Checks",
+          "value": "Per slice"
+        }
+      ],
+      "visualCue": "Sweep the three cards left to right with the comet trail"
+    },
+    {
+      "id": "scene-05-quality",
+      "frameId": "frame-05",
+      "title": "First-Pass Merge Quality",
+      "durationSec": 40,
+      "hookLine": "One fresh reviewer catches more bugs than ten extra instructions in the original prompt.",
+      "talkingPoints": [
+        "Compare solo runs with and without automated tests",
+        "Swarm alone speeds output, swarm + reviewer lifts quality to 94%"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Baseline",
+          "value": "44%"
+        },
+        {
+          "label": "Swarm + Review",
+          "value": "94%"
+        }
+      ],
+      "visualCue": "Click Play on the bar chart as you reveal the last bar"
+    },
+    {
+      "id": "scene-06-recipe",
+      "frameId": "frame-06",
+      "title": "Reusable Swarm Recipe",
+      "durationSec": 35,
+      "hookLine": "Save this four-step loop — it turns big projects into calm, repeatable execution.",
+      "talkingPoints": [
+        "Lock shared interfaces first",
+        "Fan out isolated slices",
+        "Gate with fresh review, then merge & ship"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Steps",
+          "value": "4"
+        }
+      ],
+      "visualCue": "Press P and replay animation (A) for a clean outro shot"
+    }
+  ]
+}

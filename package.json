@@ -3,8 +3,30 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Local open-source YouTube chalk whiteboard studio with HiDPI animated Canvas2D engine, 16:9 scene-by-scene camera mode, hidden Presenter Notes, MCP agent drawing server, and one-click desktop launcher.",
+  "description": "Local-first open-source YouTube chalk whiteboard studio with HiDPI animated Canvas2D engine, 16:9 vertical scenes, hidden Presenter Notes, live MCP agent drawing, 5 studio themes, and one-click desktop launcher.",
   "license": "MIT",
+  "author": "Vassity",
+  "homepage": "https://github.com/Vassity/Drawlel",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Vassity/Drawlel.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Vassity/Drawlel/issues"
+  },
+  "keywords": [
+    "chalkboard",
+    "whiteboard",
+    "youtube",
+    "obs",
+    "presenter",
+    "canvas2d",
+    "mcp",
+    "model-context-protocol",
+    "nextjs",
+    "diagrams",
+    "local-first"
+  ],
   "bin": {
     "drawlel-mcp": "./mcp/server.mjs"
   },
@@ -16,6 +38,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "validate-video": "node scripts/validate-video.mjs",
+    "export-showcase": "node scripts/export-showcase.mjs",
     "install-launcher": "bash scripts/install-launcher.sh"
   },
   "dependencies": {

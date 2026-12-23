@@ -1,8 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="#050806" stroke="#1d2922" stroke-width="4"/>
-  <rect x="20" y="24" width="88" height="80" rx="14" stroke="#4ade80" stroke-width="3.5" stroke-opacity="0.38"/>
-  <path d="M32 76C44 58 54 42 66 56C78 70 84 42 96 40" stroke="#4ade80" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M32 76C44 58 54 42 66 56C78 70 84 42 96 40" stroke="#f4f7f5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.8"/>
-  <circle cx="96" cy="40" r="7" fill="#facc15"/>
-  <path d="M32 88H74" stroke="#5b8cff" stroke-width="4.5" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="dl-wave" x1="28" y1="84" x2="98" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34e89e"/>
+      <stop offset="55%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#56d4ff"/>
+    </linearGradient>
+    <radialGradient id="dl-spark" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fff8d6"/>
+      <stop offset="40%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#facc15" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#050806" stroke="#1f2e26" stroke-width="4"/>
+  <rect x="19" y="23" width="90" height="82" rx="16" stroke="#4ade80" stroke-width="2.5" stroke-opacity="0.26" stroke-dasharray="6 5"/>
+  <!-- Subtle chalk hatch accent -->
+  <g stroke="#4ade80" stroke-opacity="0.11" stroke-width="2" stroke-linecap="round">
+    <line x1="28" y1="92" x2="46" y2="74"/>
+    <line x1="38" y1="96" x2="62" y2="72"/>
+    <line x1="52" y1="96" x2="76" y2="72"/>
+    <line x1="68" y1="94" x2="86" y2="76"/>
+  </g>
+  <!-- Signature flowing chalk wave -->
+  <path d="M29 77C42 54 53 40 65 56C76 70 84 44 96 38" stroke="url(#dl-wave)" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.24"/>
+  <path d="M29 77C42 54 53 40 65 56C76 70 84 44 96 38" stroke="url(#dl-wave)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M29 77C42 54 53 40 65 56C76 70 84 44 96 38" stroke="#f4f7f5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.72"/>
+  <!-- Accent underline -->
+  <path d="M30 89H76" stroke="#5b8cff" stroke-width="4.5" stroke-linecap="round"/>
+  <!-- Glowing chalk tip -->
+  <circle cx="96" cy="38" r="14" fill="url(#dl-spark)"/>
+  <circle cx="96" cy="38" r="5.5" fill="#facc15"/>
+  <circle cx="96" cy="38" r="2.2" fill="#ffffff"/>
 </svg>

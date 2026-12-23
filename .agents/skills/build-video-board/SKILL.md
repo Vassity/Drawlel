@@ -1,52 +1,62 @@
 ---
 name: build-video-board
-description: Generate a complete multi-frame 16:9 Drawlel chalk whiteboard presentation (videos/<slug>/board.drawlel.json) and synced Presenter Notes (videos/<slug>/scenes.json) using Drawlel MCP tools or direct JSON generation.
+description: Generate a complete vertical multi-frame 16:9 Drawlel chalk whiteboard presentation (videos/<slug>/board.drawlel.json) and synced Presenter Notes (videos/<slug>/scenes.json) using Drawlel MCP tools or direct JSON generation.
 ---
 
-# Build Video Board (Drawlel Visual Studio)
+# Build Video Board (Drawlel)
 
-Use this skill whenever the user drops a YouTube script, outline, transcript, or Director Sheet into Drawlel and asks you to design a chalk whiteboard presentation.
+Use this skill whenever the user drops a YouTube script, outline, transcript, or Director Sheet and asks you to design a Drawlel chalk whiteboard presentation.
 
-## Aesthetic Direction (Signature Drawlel Dark Blackboard)
-Aim for **cinema-grade hand-sketched visuals**, never boring flat rectangles or walls of text:
-- **Background**: Deep velvety matte blackboard `#050806` (zero washed-out haze).
-- **Card Fills**: Use `fillStyle: "hachure"` (diagonal chalk hatching) or `"cross-hatch"` on dark cards, ellipses, and diamonds — crisp, tactile, unmistakable!
-- **Color Palette**:
-  - Mint Green (primary hero / flow / wins): `#4ade80`
-  - Chalk White (headings / final outputs): `#f4f7f5`
-  - Royal Cobalt Blue (systems / reviewers / tools): `#5b8cff`
-  - Warm Gold (warnings / loops / metrics): `#facc15`
-  - Coral Red (feedback / bottlenecks / errors): `#fb6f7c`
-  - Soft Violet (memory / state / abstractions): `#c084fc`
-- **Visual Metaphors First**: Pair every major node with one of Drawlel's built-in chalk vector icons:
-  `cpu`, `memory`, `search`, `bolt`, `clock`, `layers`, `database`, `shield`, `rocket`, `flame`, `chart`, `check`, `loop`, `code`, `user`, `spark`, `globe`, `lock`, `brain`, `gauge`.
+## End-to-End Workflow
+1. **Choose a valid slug**: lowercase letters, numbers, hyphens only (`^[a-z0-9][a-z0-9-]{0,79}$`).
+2. **Distill the script into visual beats**:
+   - Aim for **1 crisp idea per 16:9 scene** (usually 25–75 seconds of spoken delivery).
+   - Never copy paragraphs of script onto the canvas. Translate concepts into diagrams, fan-outs, feedback loops, bottleneck pipes, comparison graphs, and metaphor cards.
+   - Keep **3–5 focal elements** per frame with generous breathing room.
+3. **Prefer vertical top → bottom stacking**:
+   - Frame size: `1920 × 1080`
+   - **`gap = 680`**, **`strideY = 1760`** (`frame i` starts at **`x = 0, y = i * 1760`**)
+   - Safe inner canvas box: `x: 96 .. 1824`, `y: y0 + 78 .. y0 + 980`
+   - Gives the presenter ample space around each frame for live mouse corrections and ink!
+4. **Choose your authoring path**:
+   - **Live via MCP** (preferred when Drawlel is open): use `create_board` → `add_scene` → `draw_diagram` / `draw_elements` → `update_scene_notes` → `set_active_scene` / `replay_animation`.
+   - **Direct JSON via generator script**: write a deterministic Node script (in scratch/temp, never polluting `src/`) that emits both `videos/<slug>/scenes.json` and `videos/<slug>/board.drawlel.json`.
+5. **Run the validation gate**:
+   ```bash
+   npm run validate-video <slug>
+   ```
+   Fix **every error and warning** before finishing.
+6. **Report back** with:
+   - Scene count, element count, validation result
+   - Local URLs: `http://127.0.0.1:3777/present/<slug>` and `http://127.0.0.1:3777/presenter/<slug>`
+   - Tip: press **`P`** for OBS Clean Mode and **`Ctrl/Cmd + Shift + E`** to export any frame as a `1920×1080` PNG.
+
+## Signature Drawlel Visual System
+- **Background**: Deep velvety `#050806` (automatically adapts across Obsidian, Deep Slate, Warm Graphite, Classic Chalk, and **Warm Paper** light mode!).
+- **Card Fills**: Default to `fillStyle: "hachure"` (diagonal chalk hatching) or `"cross-hatch"` — never muddy flat rectangles.
+- **Palette Tokens**:
+  - Mint Green `#4ade80` — primary flow, wins, active highlights
+  - Chalk White `#f4f7f5` — headings, neutral workers, outputs (auto-remaps to `#18181b` ink in Warm Paper!)
+  - Royal Cobalt `#5b8cff` — systems, coordinators, reviewers, skills
+  - Warm Gold `#facc15` — metrics, formulas, guardrails, trade-offs
+  - Coral Red `#fb6f7c` — bottlenecks, feedback/retry loops, warnings
+  - Soft Violet `#c084fc` — memory, cache, state, abstractions
 - **Signature Scene Header**:
-  - Rounded colored step pill badge (`1`, `2`, `3`...) beside an **UPPERCASE** chalk title with `"underline": true`.
+  - Rounded colored step pill badge (`1`, `2`, `3`...) at `(96, y0 + 78, 64×64)` + UPPERCASE chalk title at `(184, y0 + 80)` with **`underline: true`** + concise subtitle at `(184, y0 + 168)`.
+- **Built-In Chalk Vector Icons (`icon`)**:
+  `cpu`, `memory`, `search`, `bolt`, `clock`, `layers`, `database`, `shield`, `rocket`, `flame`, `chart`, `check`, `loop`, `code`, `user`, `spark`, `globe`, `lock`, `brain`, `gauge`.
 - **Curved Flowing Arrows**:
-  - Use `curved: true` with 3+ `points` for organic hand-drawn branch & feedback arcs, `animated: true` for subtle glowing flow pulses, and `edgeLabel` for crisp cutout labels (`PASS 1`, `RETRY`, `WRITES`).
-- **Real Hand-Drawn Chalk Graphs**:
-  - Whenever numbers, growth, latency, or comparisons appear, add a `"type": "graph"` element (`graphType: "line" | "area" | "bars"`, `graphSeries`, `graphLabels`)!
+  Use `curved: true` with 3+ `points` for organic branches & feedback arcs, `animated: true` for subtle glowing pulses, and `edgeLabel` for crisp cutout labels (`PASS`, `RETRY`, `WRITES`).
+- **Real Chalk Graphs (`type: "graph"`)**:
+  Use `graphType: "area" | "bars" | "line"` whenever numbers, growth, latency, or comparisons tell the story better than bullets.
+- **Choreography & Looping**:
+  Use `order: 1, 2, 3...` for progressive chalk draw-on reveal. Set **`loopAnimation: true`** (and optional `animDurationMs: 1200`) on hero charts or progress bars you want continuously animating while recording!
 
-## Preferred Method: Drawlel MCP Tools
-When connected to `drawlel-mcp`, build live so the user watches chalk strokes draw themselves in the browser:
-1. `create_board`
-2. `add_scene`
-3. `draw_diagram` / `draw_elements` (use `fillStyle: "hachure"`, `icon`, `curved: true`, `edgeLabel`, `underline: true`, and `graph`!)
-4. `update_scene_notes`
-5. `set_active_scene` / `replay_animation`
+## Presenter Notes Rules (`scenes.json`)
+- **`hookLine`**: 1 punchy spoken bridge line (≤ 22 words).
+- **`talkingPoints`**: 2–5 short scannable fragments (never scripted paragraphs).
+- **`mustHitNumbers`**: 1–4 `{ label, value }` stat chips.
+- **`visualCue`**: optional brief gesture cue (e.g. `"Trace the coral retry arc"`).
 
-## 16:9 Vertical Frame Grid (Top → Bottom)
-- **ALWAYS stack scenes vertically** (starting from the top and going down — never left-to-right horizontally) so the creator has generous breathing room for mouse edits and annotations around each frame.
-- Frame size: `1920 × 1080`
-- Vertical spacing: **`gap = 680`**, **`strideY = 1760`** (`frame i` starts at `x0 = 0, y0 = i * 1760`)
-- Safe content area inside each frame: `x: 96 .. 1824`, `y: y0 + 78 .. y0 + 980`
-- Every visual element sets `"frameId": "frame-XX"` matching its frame.
-- Choreograph reveal order via `order: 1, 2, 3...`.
-- Optional: set `"loopAnimation": true` (and `"animDurationMs": 950 | 1800`) on hero charts, bars, or diagrams you want continuously animating while recording!
-
-## Validation Gate
-Always verify before finishing:
-```bash
-npm run validate-video <slug>
-```
-Ensure `[PASS]` with `0` warnings.
+## Reference Recipes
+See [references/schema-and-examples.md](references/schema-and-examples.md) for the exact JSON schema of all 11 element types and copy-pasteable archetype recipes. Also inspect live showcase boards under `videos/agent-swarm-architecture/` and `videos/sample-llm-inference/`.

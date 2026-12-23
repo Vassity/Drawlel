@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+/**
+ * Exports real 1920x1080 showcase PNGs directly from Drawlel's live Canvas2D
+ * engine using Playwright + headless Chromium, plus a 2x2 theme comparison grid.
+ */
+import { spawn, execFileSync } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const PORT = 3791;
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+const OUT_DIR = path.join(process.cwd(), "docs", "assets");
+
+const SHOTS = [
+  {
+    slug: "agent-swarm-architecture",
+    scene: 1,
+    theme: "obsidian",
+    file: "showcase-swarm-obsidian.png",
+  },
+  {
+    slug: "agent-swarm-architecture",
+    scene: 2,
+    theme: "slate",
+    file: "showcase-swarm-graph-slate.png",
+  },
+  {
+    slug: "agent-swarm-architecture",
+    scene: 5,
+    theme: "graphite",
+    file: "showcase-swarm-bars-graphite.png",
+  },
+  {
+    slug: "sample-llm-inference",
+    scene: 1,
+    theme: "obsidian",
+    file: "showcase-llm-phases-obsidian.png",
+  },
+  {
+    slug: "sample-llm-inference",
+    scene: 4,
+    theme: "forest",
+    file: "showcase-llm-kv-forest.png",
+  },
+  {
+    slug: "sample-llm-inference",
+    scene: 5,
+    theme: "paper",
+    file: "showcase-llm-levers-paper.png",
+  },
+];
+
+async function waitForServer(timeoutMs = 20000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${BASE_URL}/api/videos`);
+      if (res.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("Timed out waiting for Drawlel server.");
+}
+
+async function resolvePlaywright() {
+  try {
+    return await import("playwright");
+  } catch {
+    const globalPath = path.join(
+      process.env.HOME || "",
+      ".local/share/mise/installs/node/26.13.1/lib/node_modules/playwright/index.mjs"
+    );
+    return await import(globalPath);
+  }
+}
+
+async function main() {
+  await fs.mkdir(OUT_DIR, { recursive: true });
+  const { chromium } = await resolvePlaywright();
+
+  const server = spawn(
+    path.join(process.cwd(), "node_modules/.bin/next"),
+    ["start", "-p", String(PORT), "-H", "127.0.0.1"],
+    { stdio: "ignore" }
+  );
+
+  try {
+    await waitForServer();
+    const browser = await chromium.launch({
+      headless: true,
+      executablePath: "/usr/bin/chromium",
+    });
+    try {
+      for (const shot of SHOTS) {
+        const context = await browser.newContext({
+          viewport: { width: 1920, height: 1080 },
+          deviceScaleFactor: 1,
+        });
+        const page = await context.newPage();
+        await page.addInitScript((themeId) => {
+          window.localStorage.setItem("drawlel:theme", themeId);
+          window.localStorage.setItem(
+            "drawlel:trail-config",
+            JSON.stringify({ enabled: false, style: "comet", color: "#fb6f7c", thickness: 1, glow: 0.65, durationMs: 800 })
+          );
+        }, shot.theme);
+
+        await page.goto(`${BASE_URL}/present/${shot.slug}?scene=${shot.scene}`, {
+          waitUntil: "networkidle",
+        });
+
+        // Switch to spotless OBS Clean Mode (P) and disable draw-on animation (M) so everything is 100% settled
+        await page.waitForSelector("canvas");
+        await page.waitForTimeout(160);
+        await page.keyboard.press("p");
+        await page.waitForTimeout(420);
+        // Ensure every element has completed its progressive draw-on entrance
+        await page.waitForTimeout(1450);
+
+        const outPath = path.join(OUT_DIR, shot.file);
+        const canvas = page.locator("canvas").first();
+        await canvas.screenshot({ path: outPath });
+        await context.close();
+        console.log(`[EXPORTED] ${shot.file} (${shot.theme})`);
+      }
+    } finally {
+      await browser.close();
+    }
+
+    // Build crisp 2x2 theme comparison composite via ImageMagick
+    const gridOut = path.join(OUT_DIR, "showcase-themes-grid.png");
+    execFileSync("magick", [
+      "(",
+      path.join(OUT_DIR, "showcase-swarm-obsidian.png"),
+      "-resize", "960x540",
+      path.join(OUT_DIR, "showcase-swarm-graph-slate.png"),
+      "-resize", "960x540",
+      "+append",
+      ")",
+      "(",
+      path.join(OUT_DIR, "showcase-llm-kv-forest.png"),
+      "-resize", "960x540",
+      path.join(OUT_DIR, "showcase-llm-levers-paper.png"),
+      "-resize", "960x540",
+      "+append",
+      ")",
+      "-append",
+      gridOut,
+    ]);
+    console.log(`[EXPORTED] showcase-themes-grid.png (1920x1080 2x2 composite)`);
+  } finally {
+    server.kill("SIGTERM");
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
