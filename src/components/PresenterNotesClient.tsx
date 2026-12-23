@@ -184,11 +184,11 @@ export function PresenterNotesClient({
   const nextScene = scenes[sceneIndex + 1];
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#090d13] text-[#f2f5f9]">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#263245] bg-[#0c1118] px-5 py-3">
+    <div className="flex min-h-screen flex-col bg-[#050806] text-[#f4f7f5]">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1d2922] bg-[#080d0a] px-5 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-semibold text-sky-400">
+            <span className="font-mono text-xs font-semibold text-[#4ade80]">
               {sceneIndex + 1} / {scenes.length}
             </span>
             <span className="text-slate-600">·</span>
@@ -204,7 +204,7 @@ export function PresenterNotesClient({
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  stageConnected ? "bg-teal-400" : "bg-amber-400"
+                  stageConnected ? "bg-[#4ade80]" : "bg-amber-400"
                 }`}
               />
               {stageConnected ? "Stage Synced" : "Waiting for Stage"}
@@ -218,16 +218,16 @@ export function PresenterNotesClient({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-lg border border-[#263245] bg-[#121923] px-2.5 py-1">
+          <div className="flex items-center gap-1.5 rounded-lg border border-[#1d2922] bg-[#0b100d] px-2.5 py-1">
             <Clock className="h-3.5 w-3.5 text-slate-500" />
-            <span className="font-mono text-sm font-semibold tabular-nums text-[#f2f5f9]">
+            <span className="font-mono text-sm font-semibold tabular-nums text-[#f4f7f5]">
               {formatClock(elapsedSec)}
             </span>
             <button
               type="button"
               onClick={() => setTimerRunning((r) => !r)}
               title={timerRunning ? "Pause timer" : "Start timer"}
-              className="ml-1 rounded p-0.5 text-slate-300 hover:bg-[#182230]"
+              className="ml-1 rounded p-0.5 text-slate-300 hover:bg-[#111915]"
             >
               {timerRunning ? (
                 <Pause className="h-3.5 w-3.5" />
@@ -242,13 +242,13 @@ export function PresenterNotesClient({
                 setElapsedSec(0);
               }}
               title="Reset timer"
-              className="rounded p-0.5 text-slate-400 hover:bg-[#182230] hover:text-slate-200"
+              className="rounded p-0.5 text-slate-400 hover:bg-[#111915] hover:text-slate-200"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <div className="flex items-center rounded-lg border border-[#263245] bg-[#121923]">
+          <div className="flex items-center rounded-lg border border-[#1d2922] bg-[#0b100d]">
             <button
               type="button"
               onClick={() =>
@@ -276,7 +276,7 @@ export function PresenterNotesClient({
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-6 py-7">
         <div>
           <h1
-            className="font-semibold tracking-tight text-[#f2f5f9]"
+            className="font-semibold tracking-tight text-[#f4f7f5]"
             style={{ fontSize: `${1.6 * fontScale}rem`, lineHeight: 1.2 }}
           >
             {active.title}
@@ -289,12 +289,12 @@ export function PresenterNotesClient({
         </div>
 
         {active.hookLine && (
-          <section className="rounded-xl border border-sky-400/25 border-l-4 border-l-sky-400 bg-[#121923] px-5 py-4">
-            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-widest text-sky-400">
+          <section className="rounded-xl border border-sky-400/25 border-l-4 border-l-[#4ade80] bg-[#0b100d] px-5 py-4">
+            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-widest text-[#4ade80]">
               Opening Hook
             </p>
             <p
-              className="font-medium leading-relaxed text-[#f2f5f9]"
+              className="font-medium leading-relaxed text-[#f4f7f5]"
               style={{ fontSize: `${1.15 * fontScale}rem` }}
             >
               &ldquo;{active.hookLine}&rdquo;
@@ -313,7 +313,7 @@ export function PresenterNotesClient({
                 className="flex items-start gap-3 leading-snug text-slate-200"
                 style={{ fontSize: `${1.12 * fontScale}rem` }}
               >
-                <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-sky-400" />
+                <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[#4ade80]" />
                 <span>{point}</span>
               </li>
             ))}
@@ -347,20 +347,20 @@ export function PresenterNotesClient({
         )}
 
         {active.visualCue && (
-          <div className="inline-flex items-center gap-2 self-start rounded-lg border border-[#263245] bg-[#121923] px-3 py-1.5 text-xs text-slate-400">
+          <div className="inline-flex items-center gap-2 self-start rounded-lg border border-[#1d2922] bg-[#0b100d] px-3 py-1.5 text-xs text-slate-400">
             <Sparkles className="h-3.5 w-3.5 text-rose-400" />
             <span>{active.visualCue}</span>
           </div>
         )}
       </main>
 
-      <footer className="border-t border-[#263245] bg-[#0c1118] px-5 py-3.5">
+      <footer className="border-t border-[#1d2922] bg-[#080d0a] px-5 py-3.5">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => sendNavigate(sceneIndex - 1)}
             disabled={sceneIndex === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#263245] bg-[#121923] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-30"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#1d2922] bg-[#0b100d] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-30"
           >
             <ChevronLeft className="h-4 w-4" />
             Prev
@@ -376,7 +376,7 @@ export function PresenterNotesClient({
                   title={`${idx + 1}. ${scene.title}`}
                   className={`h-2 rounded-full transition-all ${
                     idx === sceneIndex
-                      ? "w-6 bg-sky-400"
+                      ? "w-6 bg-[#4ade80]"
                       : "w-2 bg-slate-700 hover:bg-slate-500"
                   }`}
                 />
@@ -395,7 +395,7 @@ export function PresenterNotesClient({
             type="button"
             onClick={() => sendNavigate(sceneIndex + 1)}
             disabled={sceneIndex >= scenes.length - 1}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-400 px-3.5 py-2 text-xs font-semibold text-[#0c1118] transition hover:bg-sky-300 disabled:opacity-30"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4ade80] px-3.5 py-2 text-xs font-semibold text-[#080d0a] transition hover:bg-sky-300 disabled:opacity-30"
           >
             Next
             <ChevronRight className="h-4 w-4" />

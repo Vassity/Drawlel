@@ -1,36 +1,38 @@
 export const OBSIDIAN_THEME = {
-  canvas: "#0c1118",
-  surface: "#121923",
-  elevated: "#182230",
-  border: "#263245",
-  textPrimary: "#f2f5f9",
-  textMuted: "#98a6b8",
-  textSubtle: "#64748b",
-  frameStroke: "#2c394e",
+  // Deep velvety matte dark blackboard — crisp, zero washed-out haze
+  canvas: "#050806",
+  surface: "#0b100d",
+  elevated: "#111915",
+  border: "#1d2922",
+  textPrimary: "#f4f7f5",
+  textMuted: "#98a8a0",
+  textSubtle: "#5f7067",
+  frameStroke: "#1f2e26",
   accents: {
-    chalk: "#f1f5f9",
-    cyan: "#5ad2ff",
-    blue: "#7ab3ff",
-    emerald: "#5eead4",
-    amber: "#fcd34d",
-    rose: "#fda4af",
-    violet: "#c4b5fd",
-    slate: "#cbd5e1",
+    chalk: "#f4f7f5",
+    green: "#4ade80",
+    mint: "#34e89e",
+    blue: "#5b8cff",
+    cyan: "#56d4ff",
+    amber: "#facc15",
+    coral: "#fb6f7c",
+    violet: "#c084fc",
+    slate: "#cbd5d0",
   },
-  fills: {
-    cyan: "rgba(56, 189, 248, 0.10)",
-    blue: "rgba(96, 165, 250, 0.10)",
-    emerald: "rgba(52, 211, 153, 0.10)",
-    amber: "rgba(251, 191, 36, 0.10)",
-    rose: "rgba(251, 113, 133, 0.11)",
-    violet: "rgba(167, 139, 250, 0.11)",
-    slate: "rgba(24, 34, 48, 0.72)",
+  hatches: {
+    chalk: "rgba(244, 247, 245, 0.14)",
+    green: "rgba(74, 222, 128, 0.16)",
+    blue: "rgba(91, 140, 255, 0.18)",
+    cyan: "rgba(86, 212, 255, 0.16)",
+    amber: "rgba(250, 204, 21, 0.16)",
+    coral: "rgba(251, 111, 124, 0.18)",
+    violet: "rgba(192, 132, 252, 0.17)",
   },
 } as const;
 
-export const HIGHLIGHTER_COLOR = "#fcd34d";
-export const LIVE_PEN_COLOR = "#5ad2ff";
-export const LASER_COLOR = "#fb7185";
+export const HIGHLIGHTER_COLOR = "#facc15";
+export const LIVE_PEN_COLOR = "#4ade80";
+export const LASER_COLOR = "#fb6f7c";
 
 export const DEFAULT_FRAME_WIDTH = 1920;
 export const DEFAULT_FRAME_HEIGHT = 1080;

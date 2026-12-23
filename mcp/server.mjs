@@ -18,15 +18,18 @@ const FRAME_W = 1920;
 const FRAME_H = 1080;
 const FRAME_GAP = 360;
 const STRIDE = FRAME_W + FRAME_GAP;
-const BG = "#0c1118";
+const BG = "#050806";
 
 const PALETTE = {
-  chalk: { stroke: "#f1f5f9", fill: "rgba(241, 245, 249, 0.08)" },
-  cyan: { stroke: "#5ad2ff", fill: "rgba(56, 189, 248, 0.11)" },
-  emerald: { stroke: "#5eead4", fill: "rgba(52, 211, 153, 0.11)" },
-  amber: { stroke: "#fcd34d", fill: "rgba(251, 191, 36, 0.11)" },
-  rose: { stroke: "#fda4af", fill: "rgba(251, 113, 133, 0.12)" },
-  violet: { stroke: "#c4b5fd", fill: "rgba(167, 139, 250, 0.12)" },
+  chalk: { stroke: "#f4f7f5", fill: "rgba(244, 247, 245, 0.14)" },
+  green: { stroke: "#4ade80", fill: "rgba(74, 222, 128, 0.16)" },
+  cyan: { stroke: "#56d4ff", fill: "rgba(86, 212, 255, 0.16)" },
+  blue: { stroke: "#5b8cff", fill: "rgba(91, 140, 255, 0.18)" },
+  emerald: { stroke: "#34e89e", fill: "rgba(52, 232, 158, 0.16)" },
+  amber: { stroke: "#facc15", fill: "rgba(250, 204, 21, 0.16)" },
+  coral: { stroke: "#fb6f7c", fill: "rgba(251, 111, 124, 0.18)" },
+  rose: { stroke: "#fb6f7c", fill: "rgba(251, 111, 124, 0.18)" },
+  violet: { stroke: "#c084fc", fill: "rgba(192, 132, 252, 0.17)" },
 };
 
 function assertSlug(slug) {
@@ -95,6 +98,7 @@ const elementSchema = z.object({
     "stroke",
     "badge",
     "bar",
+    "graph",
   ]),
   x: z.number().describe("X coordinate relative to the target frame's top-left corner (0..1920), unless absoluteCoords is true"),
   y: z.number().describe("Y coordinate relative to the target frame's top-left corner (0..1080), unless absoluteCoords is true"),
@@ -102,6 +106,7 @@ const elementSchema = z.object({
   height: z.number().default(80),
   stroke: z.string().optional(),
   fill: z.string().optional(),
+  fillStyle: z.enum(["hachure", "cross-hatch", "solid", "none"]).optional(),
   strokeWidth: z.number().optional(),
   dashed: z.boolean().optional(),
   radius: z.number().optional(),
@@ -116,12 +121,28 @@ const elementSchema = z.object({
   align: z.enum(["left", "center", "right"]).optional(),
   bold: z.boolean().optional(),
   glow: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  icon: z.enum([
+    "cpu", "memory", "search", "bolt", "clock", "layers", "database",
+    "shield", "rocket", "flame", "chart", "check", "loop", "code",
+    "user", "spark", "globe", "lock", "brain", "gauge",
+  ]).optional(),
+  iconColor: z.string().optional(),
   points: z.array(z.tuple([z.number(), z.number()])).optional(),
+  curved: z.boolean().optional(),
+  edgeLabel: z.string().optional(),
   animated: z.boolean().optional(),
   head: z.enum(["arrow", "dot", "none"]).optional(),
   highlighter: z.boolean().optional(),
   ratio: z.number().optional(),
   trackFill: z.string().optional(),
+  graphType: z.enum(["line", "area", "bars"]).optional(),
+  graphSeries: z.array(z.object({
+    name: z.string().optional(),
+    color: z.string(),
+    values: z.array(z.number()),
+  })).optional(),
+  graphLabels: z.array(z.string()).optional(),
 });
 
 const server = new McpServer({

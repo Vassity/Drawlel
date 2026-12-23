@@ -38,9 +38,34 @@ export type DrawlelElementType =
   | "line"
   | "stroke"
   | "badge"
-  | "bar";
+  | "bar"
+  | "graph";
 
 export type DrawlelFontFamily = "chalk" | "sans" | "mono";
+
+export type DrawlelFillStyle = "hachure" | "cross-hatch" | "solid" | "none";
+
+export type ChalkIconName =
+  | "cpu"
+  | "memory"
+  | "search"
+  | "bolt"
+  | "clock"
+  | "layers"
+  | "database"
+  | "shield"
+  | "rocket"
+  | "flame"
+  | "chart"
+  | "check"
+  | "loop"
+  | "code"
+  | "user"
+  | "spark"
+  | "globe"
+  | "lock"
+  | "brain"
+  | "gauge";
 
 export interface DrawlelElement {
   id: string;
@@ -52,6 +77,7 @@ export interface DrawlelElement {
   height: number;
   stroke?: string;
   fill?: string;
+  fillStyle?: DrawlelFillStyle;
   strokeWidth?: number;
   dashed?: boolean;
   radius?: number;
@@ -71,14 +97,30 @@ export interface DrawlelElement {
   align?: "left" | "center" | "right";
   bold?: boolean;
   glow?: boolean;
+  underline?: boolean;
+  // Visual metaphor icon
+  icon?: ChalkIconName;
+  iconColor?: string;
   // Lines, arrows, freehand strokes
   points?: Array<[number, number]>;
+  curved?: boolean;
+  edgeLabel?: string;
   animated?: boolean;
   head?: "arrow" | "dot" | "none";
   highlighter?: boolean;
   // Bar / meter
   ratio?: number;
   trackFill?: string;
+  // Chalk Graph / Chart
+  graphType?: "line" | "area" | "bars";
+  graphSeries?: Array<{
+    name?: string;
+    color: string;
+    values: number[];
+  }>;
+  graphLabels?: string[];
+  yLabel?: string;
+  xLabel?: string;
 }
 
 export interface DrawlelBoardFile {

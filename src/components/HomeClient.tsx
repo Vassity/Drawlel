@@ -107,8 +107,8 @@ export function HomeClient({
   };
 
   return (
-    <div className="min-h-screen bg-[#0c1118] text-[#f2f5f9]">
-      <header className="border-b border-[#263245]/80 bg-[#0c1118]/90 backdrop-blur">
+    <div className="min-h-screen bg-[#050806] text-[#f4f7f5]">
+      <header className="border-b border-[#1d2922]/80 bg-[#050806]/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-3">
             <img
@@ -117,7 +117,7 @@ export function HomeClient({
               className="h-9 w-9 rounded-lg border border-sky-400/25"
             />
             <div>
-              <h1 className="text-base font-semibold tracking-tight text-[#f2f5f9]">
+              <h1 className="text-base font-semibold tracking-tight text-[#f4f7f5]">
                 Drawlel
               </h1>
               <p className="text-xs text-slate-400">
@@ -132,7 +132,7 @@ export function HomeClient({
               setError(null);
               setShowCreate(true);
             }}
-            className="inline-flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-sm font-medium text-sky-200 transition hover:bg-sky-500/25"
+            className="inline-flex items-center gap-2 rounded-lg border border-[#4ade80]/30 bg-[#4ade80]/10 px-3.5 py-2 text-sm font-medium text-emerald-200 transition hover:bg-[#4ade80]/20"
           >
             <Plus className="h-4 w-4" />
             New Board
@@ -143,12 +143,12 @@ export function HomeClient({
       <main className="mx-auto max-w-6xl px-6 py-10">
         <div className="mb-8 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-[#f2f5f9]">
+            <h2 className="text-2xl font-semibold tracking-tight text-[#f4f7f5]">
               Your Chalk Boards
             </h2>
             <p className="mt-1 text-sm text-slate-400">
               Stored locally in{" "}
-              <code className="rounded bg-[#182230] px-1.5 py-0.5 font-mono text-xs text-sky-300">
+              <code className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-xs text-[#4ade80]">
                 videos/&lt;slug&gt;/
               </code>{" "}
               with <code className="font-mono text-xs text-slate-300">scenes.json</code>{" "}
@@ -160,13 +160,13 @@ export function HomeClient({
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400">
-            <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+            <Sparkles className="h-3.5 w-3.5 text-[#4ade80]" />
             {videos.length} {videos.length === 1 ? "board" : "boards"} ready
           </span>
         </div>
 
         {videos.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#263245] bg-[#121923] p-12 text-center">
+          <div className="rounded-xl border border-dashed border-[#1d2922] bg-[#0b100d] p-12 text-center">
             <Layers className="mx-auto mb-3 h-8 w-8 text-slate-500" />
             <p className="text-sm font-medium text-slate-200">
               No boards yet
@@ -180,12 +180,12 @@ export function HomeClient({
             {videos.map((video) => (
               <div
                 key={video.slug}
-                className="flex flex-col justify-between rounded-xl border border-[#263245] bg-[#121923] p-5 transition hover:border-slate-600"
+                className="flex flex-col justify-between rounded-xl border border-[#1d2922] bg-[#0b100d] p-5 transition hover:border-slate-600"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h3 className="truncate text-lg font-semibold text-[#f2f5f9]">
+                      <h3 className="truncate text-lg font-semibold text-[#f4f7f5]">
                         {video.title}
                       </h3>
                       <p className="mt-0.5 font-mono text-xs text-slate-500">
@@ -236,25 +236,25 @@ export function HomeClient({
                   </div>
                 </div>
 
-                <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#263245]/70 pt-4">
+                <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#1d2922]/70 pt-4">
                   <button
                     type="button"
                     onClick={() => openDualWindow(video.slug)}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-sky-400 px-3.5 py-2 text-sm font-semibold text-[#0c1118] transition hover:bg-sky-300"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-[#4ade80] px-3.5 py-2 text-sm font-semibold text-[#050806] transition hover:bg-[#34e89e]"
                   >
                     <MonitorPlay className="h-4 w-4" />
                     Dual-Window Present
                   </button>
                   <Link
                     href={`/present/${video.slug}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#263245] bg-[#182230] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#1d2922] bg-[#111915] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
                   >
                     Stage
                   </Link>
                   <Link
                     href={`/presenter/${video.slug}`}
                     target="_blank"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#263245] bg-[#182230] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#1d2922] bg-[#111915] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
                   >
                     <NotebookPen className="h-3.5 w-3.5" />
                     Notes
@@ -267,8 +267,8 @@ export function HomeClient({
         )}
 
         <section className="mt-10 grid gap-4 md:grid-cols-2">
-          <div className="rounded-xl border border-[#263245] bg-[#121923]/80 p-5">
-            <h3 className="text-sm font-semibold text-[#f2f5f9]">
+          <div className="rounded-xl border border-[#1d2922] bg-[#0b100d]/80 p-5">
+            <h3 className="text-sm font-semibold text-[#f4f7f5]">
               OBS Clean Chalk Recording
             </h3>
             <ul className="mt-2.5 space-y-1.5 text-xs leading-relaxed text-slate-400">
@@ -281,30 +281,30 @@ export function HomeClient({
                 <strong className="text-slate-200">Window Capture</strong>.
               </li>
               <li>
-                3. Press <kbd className="rounded bg-[#182230] px-1.5 py-0.5 font-mono text-sky-300">P</kbd>{" "}
+                3. Press <kbd className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-[#4ade80]">P</kbd>{" "}
                 for zero-chrome mode,{" "}
-                <kbd className="rounded bg-[#182230] px-1.5 py-0.5 font-mono text-sky-300">←</kbd>{" "}
-                <kbd className="rounded bg-[#182230] px-1.5 py-0.5 font-mono text-sky-300">→</kbd>{" "}
+                <kbd className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-[#4ade80]">←</kbd>{" "}
+                <kbd className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-[#4ade80]">→</kbd>{" "}
                 to glide between scenes, and{" "}
-                <kbd className="rounded bg-[#182230] px-1.5 py-0.5 font-mono text-sky-300">A</kbd>{" "}
+                <kbd className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-[#4ade80]">A</kbd>{" "}
                 to replay the chalk draw-on animation.
               </li>
             </ul>
           </div>
 
-          <div className="rounded-xl border border-[#263245] bg-[#121923]/80 p-5">
+          <div className="rounded-xl border border-[#1d2922] bg-[#0b100d]/80 p-5">
             <div className="flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-sky-400" />
-              <h3 className="text-sm font-semibold text-[#f2f5f9]">
+              <Cpu className="h-4 w-4 text-[#4ade80]" />
+              <h3 className="text-sm font-semibold text-[#f4f7f5]">
                 Live MCP Agent Drawing
               </h3>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-400">
               Connect any MCP-compatible AI agent to{" "}
-              <code className="font-mono text-sky-300">drawlel-mcp</code> and watch
+              <code className="font-mono text-[#4ade80]">drawlel-mcp</code> and watch
               chalk diagrams draw themselves live onto your open browser canvas.
             </p>
-            <code className="mt-2.5 block rounded-lg border border-[#263245] bg-[#0a0e14] px-3 py-2 font-mono text-xs text-sky-300">
+            <code className="mt-2.5 block rounded-lg border border-[#1d2922] bg-[#0a0e14] px-3 py-2 font-mono text-xs text-[#4ade80]">
               node mcp/server.mjs
             </code>
           </div>
@@ -313,15 +313,15 @@ export function HomeClient({
 
       {showCreate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-xl border border-[#263245] bg-[#121923] p-6">
+          <div className="w-full max-w-md rounded-xl border border-[#1d2922] bg-[#0b100d] p-6">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[#f2f5f9]">
+              <h3 className="text-base font-semibold text-[#f4f7f5]">
                 Create New Chalk Board
               </h3>
               <button
                 type="button"
                 onClick={() => setShowCreate(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-[#182230] hover:text-slate-200"
+                className="rounded-lg p-1 text-slate-400 hover:bg-[#111915] hover:text-slate-200"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -337,7 +337,7 @@ export function HomeClient({
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="How Vector Search Actually Works"
-                  className="w-full rounded-lg border border-[#263245] bg-[#0c1118] px-3 py-2 text-sm text-[#f2f5f9] placeholder-slate-600 focus:border-sky-400 focus:outline-none"
+                  className="w-full rounded-lg border border-[#1d2922] bg-[#050806] px-3 py-2 text-sm text-[#f4f7f5] placeholder-slate-600 focus:border-sky-400 focus:outline-none"
                   autoFocus
                 />
               </div>
@@ -351,7 +351,7 @@ export function HomeClient({
                   value={slug}
                   onChange={(e) => setSlug(e.target.value)}
                   placeholder="vector-search-explained"
-                  className="w-full rounded-lg border border-[#263245] bg-[#0c1118] px-3 py-2 font-mono text-sm text-[#f2f5f9] placeholder-slate-600 focus:border-sky-400 focus:outline-none"
+                  className="w-full rounded-lg border border-[#1d2922] bg-[#050806] px-3 py-2 font-mono text-sm text-[#f4f7f5] placeholder-slate-600 focus:border-sky-400 focus:outline-none"
                 />
               </div>
 
@@ -365,14 +365,14 @@ export function HomeClient({
                 <button
                   type="button"
                   onClick={() => setShowCreate(false)}
-                  className="rounded-lg border border-[#263245] px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-[#182230]"
+                  className="rounded-lg border border-[#1d2922] px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-[#111915]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={creating}
-                  className="rounded-lg bg-sky-400 px-4 py-2 text-xs font-semibold text-[#0c1118] transition hover:bg-sky-300 disabled:opacity-50"
+                  className="rounded-lg bg-[#4ade80] px-4 py-2 text-xs font-semibold text-[#050806] transition hover:bg-[#34e89e] disabled:opacity-50"
                 >
                   {creating ? "Creating..." : "Create & Open"}
                 </button>

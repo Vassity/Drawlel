@@ -7,23 +7,25 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  Copy,
+  Diamond,
   Eraser,
   EyeOff,
   Hand,
   Highlighter,
   Home,
-  Maximize2,
+  LayoutGrid,
+  List,
   MousePointer2,
   NotebookPen,
   PenTool,
   Play,
-  RotateCcw,
   Save,
   Sparkles,
   Square,
   Trash2,
   Type,
-  Wind,
+  X,
 } from "lucide-react";
 import {
   computeFrameCamera,
@@ -37,37 +39,43 @@ import type {
   CameraState,
   DrawlelBoardFile,
   DrawlelElement,
+  FrameRect,
   ValidationResult,
   VideoManifest,
 } from "@/lib/types";
 import {
   createChalkGrainPattern,
   createDustMotes,
+  getElementBounds,
   renderDrawlelScene,
   type DustMote,
   type LaserPoint,
+  type MarqueeRect,
 } from "@/engine/chalkRenderer";
 
 type ToolKey =
-  | "hand"
-  | "laser"
-  | "pen"
-  | "highlighter"
   | "select"
+  | "hand"
+  | "pen"
   | "rect"
   | "ellipse"
+  | "diamond"
   | "arrow"
   | "text"
+  | "laser"
+  | "highlighter"
   | "eraser";
 
-const CAMERA_TRANSITION_MS = 560;
+type ResizeHandle = "nw" | "ne" | "se" | "sw";
+
+const CAMERA_TRANSITION_MS = 520;
 const CHALK_SWATCHES = [
-  { name: "Chalk", color: "#f1f5f9" },
-  { name: "Cyan", color: "#5ad2ff" },
-  { name: "Mint", color: "#5eead4" },
-  { name: "Amber", color: "#fcd34d" },
-  { name: "Rose", color: "#fda4af" },
-  { name: "Violet", color: "#c4b5fd" },
+  { name: "Mint", color: "#4ade80" },
+  { name: "Chalk", color: "#f4f7f5" },
+  { name: "Blue", color: "#5b8cff" },
+  { name: "Gold", color: "#facc15" },
+  { name: "Coral", color: "#fb6f7c" },
+  { name: "Violet", color: "#c084fc" },
 ];
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -81,15 +89,14 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
-function hitTestElement(
-  el: DrawlelElement,
-  wx: number,
-  wy: number
-): boolean {
+function hitTestElement(el: DrawlelElement, wx: number, wy: number): boolean {
   if (el.isDeleted || el.type === "frame") return false;
-  const pad = Math.max(12, (el.strokeWidth ?? 3) * 2.5);
+  const pad = Math.max(10, (el.strokeWidth ?? 3) * 2.5);
 
-  if ((el.type === "stroke" || el.type === "line" || el.type === "arrow") && el.points?.length) {
+  if (
+    (el.type === "stroke" || el.type === "line" || el.type === "arrow") &&
+    el.points?.length
+  ) {
     for (let i = 0; i < el.points.length; i++) {
       const px = el.x + el.points[i][0];
       const py = el.y + el.points[i][1];
@@ -98,16 +105,57 @@ function hitTestElement(
     return false;
   }
 
+  const b = getElementBounds(el);
   return (
-    wx >= el.x - pad &&
-    wx <= el.x + Math.max(20, el.width) + pad &&
-    wy >= el.y - pad &&
-    wy <= el.y + Math.max(20, el.height) + pad
+    wx >= b.x - pad &&
+    wx <= b.x + b.width + pad &&
+    wy >= b.y - pad &&
+    wy <= b.y + b.height + pad
+  );
+}
+
+function rectsIntersect(a: FrameRect, b: FrameRect): boolean {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
   );
 }
 
 function makeId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function hitResizeHandle(
+  el: DrawlelElement,
+  wx: number,
+  wy: number,
+  zoom: number
+): ResizeHandle | null {
+  if (
+    el.type !== "rect" &&
+    el.type !== "ellipse" &&
+    el.type !== "diamond" &&
+    el.type !== "badge" &&
+    el.type !== "bar" &&
+    el.type !== "graph"
+  ) {
+    return null;
+  }
+  const pad = 8;
+  const b = getElementBounds(el);
+  const tol = 14 / Math.max(0.22, zoom);
+  const handles: Array<[ResizeHandle, number, number]> = [
+    ["nw", b.x - pad, b.y - pad],
+    ["ne", b.x + b.width + pad, b.y - pad],
+    ["se", b.x + b.width + pad, b.y + b.height + pad],
+    ["sw", b.x - pad, b.y + b.height + pad],
+  ];
+  for (const [key, hx, hy] of handles) {
+    if (Math.abs(wx - hx) <= tol && Math.abs(wy - hy) <= tol) return key;
+  }
+  return null;
 }
 
 export function StageClient({
@@ -135,13 +183,15 @@ export function StageClient({
   const dustMotesRef = useRef<DustMote[]>([]);
   const laserTrailRef = useRef<LaserPoint[]>([]);
 
-  // Live board mutable ref for zero-jank 60fps Canvas2D rendering
   const boardRef = useRef<DrawlelBoardFile>(structuredClone(initialBoard));
   const savedSnapshotRef = useRef<DrawlelElement[]>(
     structuredClone(initialBoard.elements)
   );
   const undoStackRef = useRef<DrawlelElement[][]>([]);
   const redoStackRef = useRef<DrawlelElement[][]>([]);
+  const selectedIdsRef = useRef<Set<string>>(new Set());
+  const marqueeRef = useRef<MarqueeRect | null>(null);
+  const spaceHeldRef = useRef(false);
 
   const cameraRef = useRef<CameraState>({ scrollX: 0, scrollY: 0, zoom: 1 });
   const viewportRef = useRef({ width: 1280, height: 720 });
@@ -153,39 +203,42 @@ export function StageClient({
   } | null>(null);
   const sceneEnteredMsRef = useRef<number>(0);
 
-  // Sync refs
   const syncBusRef = useRef<SyncBus | null>(null);
   const clientIdRef = useRef<string>("");
   const lastPresenterSeenRef = useRef<number>(0);
 
-  // Interaction drag ref
   const dragRef = useRef<{
-    mode: "pan" | "draw" | "shape" | "move" | "erase";
+    mode: "pan" | "marquee" | "move" | "resize" | "draw" | "shape" | "erase";
     startScreenX: number;
     startScreenY: number;
     startWorldX: number;
     startWorldY: number;
     startCam?: CameraState;
     activeElementId?: string;
-    moveOrigX?: number;
-    moveOrigY?: number;
+    resizeHandle?: ResizeHandle;
+    origRect?: FrameRect;
+    moveOrigins?: Array<{ id: string; x: number; y: number }>;
+    didMutate?: boolean;
   } | null>(null);
 
   const [sceneIndex, setSceneIndex] = useState(clampedInitial);
   const [cleanMode, setCleanMode] = useState(false);
-  const [activeTool, setActiveTool] = useState<ToolKey>("laser");
+  const [overviewMode, setOverviewMode] = useState(false);
+  const [showStepsDrawer, setShowStepsDrawer] = useState(false);
+  const [activeTool, setActiveTool] = useState<ToolKey>("select");
   const [inkColor, setInkColor] = useState<string>(LIVE_PEN_COLOR);
   const [animateDrawOn, setAnimateDrawOn] = useState(true);
   const [showDust, setShowDust] = useState(initialBoard.dustMotes !== false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectionCount, setSelectionCount] = useState(0);
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [presenterConnected, setPresenterConnected] = useState(false);
   const [mcpLiveBadge, setMcpLiveBadge] = useState(false);
+  const [isSpacePanning, setIsSpacePanning] = useState(false);
 
-  // Inline text prompt modal
   const [textDraft, setTextDraft] = useState<{
+    editId?: string;
     x: number;
     y: number;
     value: string;
@@ -193,18 +246,24 @@ export function StageClient({
 
   const sceneIndexRef = useRef(sceneIndex);
   const cleanModeRef = useRef(cleanMode);
+  const overviewModeRef = useRef(overviewMode);
   const animateDrawOnRef = useRef(animateDrawOn);
   const showDustRef = useRef(showDust);
-  const selectedIdRef = useRef(selectedId);
   const manifestRef = useRef(manifest);
   sceneIndexRef.current = sceneIndex;
   cleanModeRef.current = cleanMode;
+  overviewModeRef.current = overviewMode;
   animateDrawOnRef.current = animateDrawOn;
   showDustRef.current = showDust;
-  selectedIdRef.current = selectedId;
   manifestRef.current = manifest;
 
-  const flashNotice = useCallback((msg: string, ms = 1800) => {
+  const setSelection = useCallback((ids: Iterable<string>) => {
+    const next = new Set(ids);
+    selectedIdsRef.current = next;
+    setSelectionCount(next.size);
+  }, []);
+
+  const flashNotice = useCallback((msg: string, ms = 1600) => {
     setNotice(msg);
     window.setTimeout(() => {
       setNotice((prev) => (prev === msg ? null : prev));
@@ -213,20 +272,13 @@ export function StageClient({
 
   const pushUndo = useCallback(() => {
     undoStackRef.current.push(structuredClone(boardRef.current.elements));
-    if (undoStackRef.current.length > 40) undoStackRef.current.shift();
+    if (undoStackRef.current.length > 50) undoStackRef.current.shift();
     redoStackRef.current = [];
   }, []);
 
-  const moveCameraToScene = useCallback(
-    (targetIdx: number, durationMs = CAMERA_TRANSITION_MS, padding?: number) => {
-      const targetScene = manifestRef.current.scenes[targetIdx];
-      if (!targetScene) return;
-      const frame = extractFrameRect(boardRef.current, targetScene.frameId);
-      if (!frame) return;
-
-      const pad = padding ?? (cleanModeRef.current ? 0.012 : 0.032);
-      const targetCam = computeFrameCamera(frame, viewportRef.current, pad);
-
+  const moveCameraToRect = useCallback(
+    (rect: FrameRect, durationMs = CAMERA_TRANSITION_MS, padding = 0.03) => {
+      const targetCam = computeFrameCamera(rect, viewportRef.current, padding);
       if (durationMs <= 0) {
         camAnimRef.current = null;
         cameraRef.current = targetCam;
@@ -240,6 +292,42 @@ export function StageClient({
       }
     },
     []
+  );
+
+  const moveCameraToScene = useCallback(
+    (targetIdx: number, durationMs = CAMERA_TRANSITION_MS, padding?: number) => {
+      const targetScene = manifestRef.current.scenes[targetIdx];
+      if (!targetScene) return;
+      const frame = extractFrameRect(boardRef.current, targetScene.frameId);
+      if (!frame) return;
+      const pad = padding ?? (cleanModeRef.current ? 0.015 : 0.045);
+      moveCameraToRect(frame, durationMs, pad);
+    },
+    [moveCameraToRect]
+  );
+
+  const fitWholeBoard = useCallback(
+    (durationMs = CAMERA_TRANSITION_MS) => {
+      const frames = boardRef.current.elements.filter(
+        (el) => el.type === "frame" && !el.isDeleted
+      );
+      if (frames.length === 0) return;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const f of frames) {
+        minX = Math.min(minX, f.x);
+        minY = Math.min(minY, f.y);
+        maxX = Math.max(maxX, f.x + f.width);
+        maxY = Math.max(maxY, f.y + f.height);
+      }
+      setOverviewMode(true);
+      overviewModeRef.current = true;
+      moveCameraToRect(
+        { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+        durationMs,
+        0.06
+      );
+    },
+    [moveCameraToRect]
   );
 
   const publishState = useCallback((idx: number, isClean: boolean) => {
@@ -257,11 +345,16 @@ export function StageClient({
   }, []);
 
   const goToScene = useCallback(
-    (nextIndex: number, opts?: { instant?: boolean; broadcast?: boolean; replay?: boolean }) => {
+    (
+      nextIndex: number,
+      opts?: { instant?: boolean; broadcast?: boolean; replay?: boolean }
+    ) => {
       const total = manifestRef.current.scenes.length;
       const clamped = Math.max(0, Math.min(total - 1, nextIndex));
+      setOverviewMode(false);
+      overviewModeRef.current = false;
       setSceneIndex(clamped);
-      setSelectedId(null);
+      setSelection([]);
       if (opts?.replay !== false) {
         sceneEnteredMsRef.current = performance.now();
       }
@@ -270,23 +363,85 @@ export function StageClient({
         publishState(clamped, cleanModeRef.current);
       }
     },
-    [moveCameraToScene, publishState]
+    [moveCameraToScene, publishState, setSelection]
   );
 
-  const replaySceneAnimation = useCallback(() => {
-    sceneEnteredMsRef.current = performance.now();
-  }, []);
+  const toggleOverview = useCallback(() => {
+    if (overviewModeRef.current) {
+      goToScene(sceneIndexRef.current, { replay: false });
+    } else {
+      fitWholeBoard();
+    }
+  }, [fitWholeBoard, goToScene]);
 
   const toggleCleanMode = useCallback(() => {
     setCleanMode((prev) => {
       const next = !prev;
       cleanModeRef.current = next;
-      if (next) setSelectedId(null);
-      moveCameraToScene(sceneIndexRef.current, 260, next ? 0.012 : 0.032);
+      if (next) {
+        setSelection([]);
+        setShowStepsDrawer(false);
+      }
+      if (!overviewModeRef.current) {
+        moveCameraToScene(sceneIndexRef.current, 260, next ? 0.015 : 0.045);
+      }
       publishState(sceneIndexRef.current, next);
       return next;
     });
-  }, [moveCameraToScene, publishState]);
+  }, [moveCameraToScene, publishState, setSelection]);
+
+  const deleteSelected = useCallback(() => {
+    if (selectedIdsRef.current.size === 0) return;
+    pushUndo();
+    const count = selectedIdsRef.current.size;
+    boardRef.current = {
+      ...boardRef.current,
+      elements: boardRef.current.elements.map((el) =>
+        selectedIdsRef.current.has(el.id) ? { ...el, isDeleted: true } : el
+      ),
+    };
+    setSelection([]);
+    setIsDirty(true);
+    flashNotice(`Deleted ${count} item${count === 1 ? "" : "s"}`, 1200);
+  }, [flashNotice, pushUndo, setSelection]);
+
+  const duplicateSelected = useCallback(() => {
+    if (selectedIdsRef.current.size === 0) return;
+    pushUndo();
+    const newIds: string[] = [];
+    const copies: DrawlelElement[] = [];
+    for (const el of boardRef.current.elements) {
+      if (!el.isDeleted && selectedIdsRef.current.has(el.id)) {
+        const clone = structuredClone(el);
+        clone.id = makeId(el.type);
+        clone.x += 40;
+        clone.y += 40;
+        clone.seed = Math.floor(Math.random() * 100000);
+        copies.push(clone);
+        newIds.push(clone.id);
+      }
+    }
+    boardRef.current = {
+      ...boardRef.current,
+      elements: [...boardRef.current.elements, ...copies],
+    };
+    setSelection(newIds);
+    setIsDirty(true);
+    flashNotice(`Duplicated ${copies.length} item${copies.length === 1 ? "" : "s"}`, 1200);
+  }, [flashNotice, pushUndo, setSelection]);
+
+  const selectAllInActiveScene = useCallback(() => {
+    const activeFrameId = manifestRef.current.scenes[sceneIndexRef.current]?.frameId;
+    const ids = boardRef.current.elements
+      .filter(
+        (el) =>
+          !el.isDeleted &&
+          el.type !== "frame" &&
+          (overviewModeRef.current || el.frameId === activeFrameId)
+      )
+      .map((el) => el.id);
+    setSelection(ids);
+  }, [setSelection]);
 
   const resetEphemeralInk = useCallback(() => {
     pushUndo();
@@ -294,30 +449,30 @@ export function StageClient({
       ...boardRef.current,
       elements: structuredClone(savedSnapshotRef.current),
     };
-    setSelectedId(null);
+    setSelection([]);
     setIsDirty(false);
-    flashNotice("Ink cleared");
-  }, [flashNotice, pushUndo]);
+    flashNotice("Board restored");
+  }, [flashNotice, pushUndo, setSelection]);
 
   const undo = useCallback(() => {
     const prev = undoStackRef.current.pop();
     if (!prev) return;
     redoStackRef.current.push(structuredClone(boardRef.current.elements));
     boardRef.current = { ...boardRef.current, elements: prev };
-    setSelectedId(null);
+    setSelection([]);
     setIsDirty(true);
-    flashNotice("Undone", 1000);
-  }, [flashNotice]);
+    flashNotice("Undone", 900);
+  }, [flashNotice, setSelection]);
 
   const redo = useCallback(() => {
     const next = redoStackRef.current.pop();
     if (!next) return;
     undoStackRef.current.push(structuredClone(boardRef.current.elements));
     boardRef.current = { ...boardRef.current, elements: next };
-    setSelectedId(null);
+    setSelection([]);
     setIsDirty(true);
-    flashNotice("Redone", 1000);
-  }, [flashNotice]);
+    flashNotice("Redone", 900);
+  }, [flashNotice, setSelection]);
 
   const handleSaveBoard = useCallback(async () => {
     if (saving) return;
@@ -340,7 +495,7 @@ export function StageClient({
       }
       savedSnapshotRef.current = structuredClone(payload.elements);
       setIsDirty(false);
-      flashNotice("Saved to board.drawlel.json");
+      flashNotice("Saved");
     } catch {
       flashNotice("Save failed");
     } finally {
@@ -360,24 +515,23 @@ export function StageClient({
           if (data.validation) setValidation(data.validation);
           boardRef.current = structuredClone(data.board);
           savedSnapshotRef.current = structuredClone(data.board.elements);
+          setSelection([]);
           setIsDirty(false);
           const safeIdx = Math.min(
             sceneIndexRef.current,
             Math.max(0, data.manifest.scenes.length - 1)
           );
           setSceneIndex(safeIdx);
-          moveCameraToScene(safeIdx, 280);
-          if (replay) {
-            sceneEnteredMsRef.current = performance.now();
-          }
+          if (!overviewModeRef.current) moveCameraToScene(safeIdx, 280);
+          if (replay) sceneEnteredMsRef.current = performance.now();
           setMcpLiveBadge(true);
           window.setTimeout(() => setMcpLiveBadge(false), 2600);
         }
       } catch {
-        // Ignore transient network errors
+        // ignore transient network failure
       }
     },
-    [moveCameraToScene]
+    [moveCameraToScene, setSelection]
   );
 
   const openPresenterWindow = useCallback(() => {
@@ -388,15 +542,7 @@ export function StageClient({
     );
   }, []);
 
-  const toggleFullscreen = useCallback(() => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
-    }
-  }, []);
-
-  // Main HiDPI Canvas2D render loop (silky 60fps living chalk effects)
+  // Main HiDPI 60fps render loop
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -404,7 +550,7 @@ export function StageClient({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    dustMotesRef.current = createDustMotes(42);
+    dustMotesRef.current = createDustMotes(28);
     grainPatternRef.current = createChalkGrainPattern(
       ctx,
       boardRef.current.background || OBSIDIAN_THEME.canvas
@@ -414,13 +560,17 @@ export function StageClient({
     const resize = () => {
       const rect = container.getBoundingClientRect();
       const dpr = Math.min(2.5, window.devicePixelRatio || 1);
-      viewportRef.current = { width: Math.max(1, rect.width), height: Math.max(1, rect.height) };
+      viewportRef.current = {
+        width: Math.max(1, rect.width),
+        height: Math.max(1, rect.height),
+      };
       canvas.width = Math.max(1, Math.round(rect.width * dpr));
       canvas.height = Math.max(1, Math.round(rect.height * dpr));
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      moveCameraToScene(sceneIndexRef.current, 0);
+      if (overviewModeRef.current) fitWholeBoard(0);
+      else moveCameraToScene(sceneIndexRef.current, 0);
     };
 
     resize();
@@ -429,7 +579,6 @@ export function StageClient({
 
     let rafId = 0;
     const loop = (nowMs: number) => {
-      // Advance smooth camera animation
       if (camAnimRef.current) {
         const anim = camAnimRef.current;
         const t = Math.min(1, (nowMs - anim.startMs) / anim.durationMs);
@@ -442,11 +591,12 @@ export function StageClient({
         if (t >= 1) camAnimRef.current = null;
       }
 
-      // Prune expired laser trail points
       if (laserTrailRef.current.length > 0) {
         const cutoff = nowMs - 850;
         if (laserTrailRef.current[0].time < cutoff) {
-          laserTrailRef.current = laserTrailRef.current.filter((p) => p.time >= cutoff);
+          laserTrailRef.current = laserTrailRef.current.filter(
+            (p) => p.time >= cutoff
+          );
         }
       }
 
@@ -459,8 +609,10 @@ export function StageClient({
         sceneElapsedMs: nowMs - sceneEnteredMsRef.current,
         animateDrawOn: animateDrawOnRef.current,
         cleanMode: cleanModeRef.current,
+        overviewMode: overviewModeRef.current,
         activeFrameId: activeScene?.frameId ?? null,
-        selectedId: selectedIdRef.current,
+        selectedIds: selectedIdsRef.current,
+        marquee: marqueeRef.current,
         laserTrail: laserTrailRef.current,
         dustMotes: dustMotesRef.current,
         showDust: showDustRef.current,
@@ -475,9 +627,9 @@ export function StageClient({
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [moveCameraToScene]);
+  }, [fitWholeBoard, moveCameraToScene]);
 
-  // Dual-window Presenter Notes sync
+  // Dual-window sync
   useEffect(() => {
     const clientId = createClientId();
     clientIdRef.current = clientId;
@@ -515,7 +667,7 @@ export function StageClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [manifest.slug]);
 
-  // Live SSE listener for MCP Agent drawing commands
+  // Live SSE listener for MCP Agent drawing
   useEffect(() => {
     const source = new EventSource(
       `/api/events?slug=${encodeURIComponent(manifest.slug)}`
@@ -538,24 +690,41 @@ export function StageClient({
           if (typeof msg.sceneIndex === "number") {
             goToScene(msg.sceneIndex, { replay: true, broadcast: true });
           } else {
-            replaySceneAnimation();
+            sceneEnteredMsRef.current = performance.now();
           }
         }
       } catch {
-        // Ignore malformed event
+        // ignore
       }
     };
     return () => source.close();
-  }, [goToScene, manifest.slug, reloadFromServer, replaySceneAnimation]);
+  }, [goToScene, manifest.slug, reloadFromServer]);
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target) || textDraft) return;
 
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        spaceHeldRef.current = true;
+        setIsSpacePanning(true);
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         handleSaveBoard();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        duplicateSelected();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        selectAllInActiveScene();
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
@@ -564,10 +733,15 @@ export function StageClient({
         else undo();
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const key = e.key.toLowerCase();
-      if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") {
+      if (e.key === "ArrowRight" || e.key === "PageDown") {
         e.preventDefault();
         goToScene(sceneIndexRef.current + 1);
       } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
@@ -579,12 +753,21 @@ export function StageClient({
       } else if (e.key === "End") {
         e.preventDefault();
         goToScene(manifestRef.current.scenes.length - 1);
+      } else if (key === "escape") {
+        setSelection([]);
+        setActiveTool("select");
       } else if (key === "p") {
         e.preventDefault();
         toggleCleanMode();
+      } else if (key === "0" || key === "o") {
+        e.preventDefault();
+        toggleOverview();
+      } else if (key === "s") {
+        e.preventDefault();
+        setShowStepsDrawer((v) => !v);
       } else if (key === "a") {
         e.preventDefault();
-        replaySceneAnimation();
+        sceneEnteredMsRef.current = performance.now();
       } else if (key === "m") {
         e.preventDefault();
         setAnimateDrawOn((v) => {
@@ -594,56 +777,39 @@ export function StageClient({
       } else if (key === "g") {
         e.preventDefault();
         setShowDust((v) => !v);
-      } else if (key === "l") {
-        e.preventDefault();
-        setActiveTool((t) => (t === "laser" ? "hand" : "laser"));
-      } else if (key === "d") {
-        e.preventDefault();
-        setActiveTool((t) => (t === "pen" ? "hand" : "pen"));
+      } else if (key === "v") {
+        setActiveTool("select");
       } else if (key === "h") {
-        e.preventDefault();
-        setActiveTool((t) => (t === "highlighter" ? "hand" : "highlighter"));
+        setActiveTool("hand");
+      } else if (key === "d") {
+        setActiveTool("pen");
       } else if (key === "b") {
-        e.preventDefault();
         setActiveTool("rect");
-      } else if (key === "o") {
-        e.preventDefault();
+      } else if (key === "c" && !e.shiftKey) {
         setActiveTool("ellipse");
       } else if (key === "w") {
-        e.preventDefault();
         setActiveTool("arrow");
       } else if (key === "t") {
-        e.preventDefault();
         setActiveTool("text");
-      } else if (key === "v") {
-        e.preventDefault();
-        setActiveTool("select");
+      } else if (key === "l") {
+        setActiveTool((t) => (t === "laser" ? "select" : "laser"));
       } else if (key === "e") {
-        e.preventDefault();
         setActiveTool("eraser");
-      } else if (key === "c") {
-        e.preventDefault();
-        resetEphemeralInk();
       } else if (key === "r") {
-        e.preventDefault();
-        moveCameraToScene(sceneIndexRef.current, 320);
+        if (overviewModeRef.current) fitWholeBoard(320);
+        else moveCameraToScene(sceneIndexRef.current, 320);
       } else if (key === "n") {
-        e.preventDefault();
         openPresenterWindow();
       } else if (key === "f") {
-        e.preventDefault();
-        toggleFullscreen();
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+          document.exitFullscreen?.().catch(() => {});
+        }
       } else if (e.key === "Delete" || e.key === "Backspace") {
-        if (selectedIdRef.current) {
-          pushUndo();
-          boardRef.current = {
-            ...boardRef.current,
-            elements: boardRef.current.elements.map((el) =>
-              el.id === selectedIdRef.current ? { ...el, isDeleted: true } : el
-            ),
-          };
-          setSelectedId(null);
-          setIsDirty(true);
+        if (selectedIdsRef.current.size > 0) {
+          e.preventDefault();
+          deleteSelected();
         }
       } else if (/^[1-9]$/.test(key)) {
         const idx = Number(key) - 1;
@@ -654,25 +820,37 @@ export function StageClient({
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") {
+        spaceHeldRef.current = false;
+        setIsSpacePanning(false);
+      }
+    };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, [
+    deleteSelected,
+    duplicateSelected,
+    fitWholeBoard,
     flashNotice,
     goToScene,
     handleSaveBoard,
     moveCameraToScene,
     openPresenterWindow,
-    pushUndo,
     redo,
-    replaySceneAnimation,
-    resetEphemeralInk,
+    selectAllInActiveScene,
+    setSelection,
     textDraft,
     toggleCleanMode,
-    toggleFullscreen,
+    toggleOverview,
     undo,
   ]);
 
-  // Pointer interactions on the Drawlel canvas
   const getPointerCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -686,7 +864,13 @@ export function StageClient({
     const { sx, sy, wx, wy } = getPointerCoords(e);
     const activeFrameId = scenes[sceneIndex]?.frameId ?? null;
 
-    if (e.button === 1 || activeTool === "hand") {
+    // Pan with Hand tool, Space+Drag, Middle-click, or Right-click!
+    if (
+      e.button === 1 ||
+      e.button === 2 ||
+      spaceHeldRef.current ||
+      activeTool === "hand"
+    ) {
       camAnimRef.current = null;
       dragRef.current = {
         mode: "pan",
@@ -710,24 +894,109 @@ export function StageClient({
     }
 
     if (activeTool === "select") {
+      // Check overview-mode frame click to jump straight into that scene
+      if (overviewModeRef.current && !e.shiftKey) {
+        const hitFrame = boardRef.current.elements.find(
+          (el) =>
+            !el.isDeleted &&
+            el.type === "frame" &&
+            wx >= el.x &&
+            wx <= el.x + el.width &&
+            wy >= el.y &&
+            wy <= el.y + el.height
+        );
+        const hitEl = [...boardRef.current.elements]
+          .reverse()
+          .find((el) => hitTestElement(el, wx, wy));
+        if (!hitEl && hitFrame) {
+          const idx = manifestRef.current.scenes.findIndex(
+            (s) => s.frameId === hitFrame.id
+          );
+          if (idx >= 0) {
+            goToScene(idx);
+            return;
+          }
+        }
+      }
+
+      // Check resize handle when a single element is selected
+      if (selectedIdsRef.current.size === 1) {
+        const singleId = [...selectedIdsRef.current][0];
+        const singleEl = boardRef.current.elements.find(
+          (el) => el.id === singleId && !el.isDeleted
+        );
+        if (singleEl) {
+          const handle = hitResizeHandle(
+            singleEl,
+            wx,
+            wy,
+            cameraRef.current.zoom
+          );
+          if (handle) {
+            pushUndo();
+            dragRef.current = {
+              mode: "resize",
+              startScreenX: sx,
+              startScreenY: sy,
+              startWorldX: wx,
+              startWorldY: wy,
+              activeElementId: singleEl.id,
+              resizeHandle: handle,
+              origRect: {
+                x: singleEl.x,
+                y: singleEl.y,
+                width: singleEl.width,
+                height: singleEl.height,
+              },
+            };
+            return;
+          }
+        }
+      }
+
       const hit = [...boardRef.current.elements]
         .reverse()
         .find((el) => hitTestElement(el, wx, wy));
+
       if (hit) {
+        if (e.shiftKey) {
+          const next = new Set(selectedIdsRef.current);
+          if (next.has(hit.id)) next.delete(hit.id);
+          else next.add(hit.id);
+          setSelection(next);
+          return;
+        }
+
+        if (!selectedIdsRef.current.has(hit.id)) {
+          setSelection([hit.id]);
+        }
+
+        // Start group move for all selected elements
+        const moveOrigins = boardRef.current.elements
+          .filter((el) => !el.isDeleted && selectedIdsRef.current.has(el.id))
+          .map((el) => ({ id: el.id, x: el.x, y: el.y }));
+
         pushUndo();
-        setSelectedId(hit.id);
         dragRef.current = {
           mode: "move",
           startScreenX: sx,
           startScreenY: sy,
           startWorldX: wx,
           startWorldY: wy,
-          activeElementId: hit.id,
-          moveOrigX: hit.x,
-          moveOrigY: hit.y,
+          moveOrigins,
+          didMutate: false,
         };
       } else {
-        setSelectedId(null);
+        // Start marquee multi-select drag on empty canvas!
+        if (!e.shiftKey) setSelection([]);
+        marqueeRef.current = { x: wx, y: wy, width: 0, height: 0 };
+        dragRef.current = {
+          mode: "marquee",
+          startScreenX: sx,
+          startScreenY: sy,
+          startWorldX: wx,
+          startWorldY: wy,
+        };
       }
       return;
     }
@@ -763,7 +1032,7 @@ export function StageClient({
         width: 1,
         height: 1,
         stroke: activeTool === "highlighter" ? HIGHLIGHTER_COLOR : inkColor,
-        strokeWidth: activeTool === "highlighter" ? 26 : 5.5,
+        strokeWidth: activeTool === "highlighter" ? 28 : 4.5,
         highlighter: activeTool === "highlighter",
         opacity: activeTool === "highlighter" ? 0.9 : 1,
         points: [[0, 0]],
@@ -784,7 +1053,12 @@ export function StageClient({
       return;
     }
 
-    if (activeTool === "rect" || activeTool === "ellipse" || activeTool === "arrow") {
+    if (
+      activeTool === "rect" ||
+      activeTool === "ellipse" ||
+      activeTool === "diamond" ||
+      activeTool === "arrow"
+    ) {
       pushUndo();
       const id = makeId(activeTool);
       const shapeEl: DrawlelElement = {
@@ -796,9 +1070,9 @@ export function StageClient({
         width: 1,
         height: 1,
         stroke: inkColor,
-        fill: activeTool === "arrow" ? undefined : "rgba(90, 210, 255, 0.08)",
-        strokeWidth: activeTool === "arrow" ? 4.5 : 3,
-        radius: 18,
+        fillStyle: activeTool === "arrow" ? "none" : "hachure",
+        strokeWidth: activeTool === "arrow" ? 4 : 3,
+        radius: 14,
         animated: activeTool === "arrow",
         head: activeTool === "arrow" ? "arrow" : undefined,
         points: activeTool === "arrow" ? [[0, 0], [1, 0]] : undefined,
@@ -807,6 +1081,7 @@ export function StageClient({
         ...boardRef.current,
         elements: [...boardRef.current.elements, shapeEl],
       };
+      setSelection([id]);
       setIsDirty(true);
       dragRef.current = {
         mode: "shape",
@@ -822,7 +1097,7 @@ export function StageClient({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const { sx, sy, wx, wy } = getPointerCoords(e);
 
-    if (activeTool === "laser") {
+    if (activeTool === "laser" && !dragRef.current) {
       laserTrailRef.current.push({ x: wx, y: wy, time: performance.now() });
       return;
     }
@@ -841,13 +1116,60 @@ export function StageClient({
       return;
     }
 
-    if (drag.mode === "move" && drag.activeElementId) {
-      const el = boardRef.current.elements.find((item) => item.id === drag.activeElementId);
-      if (el) {
-        el.x = (drag.moveOrigX ?? el.x) + (wx - drag.startWorldX);
-        el.y = (drag.moveOrigY ?? el.y) + (wy - drag.startWorldY);
-        setIsDirty(true);
+    if (drag.mode === "marquee") {
+      const m: MarqueeRect = {
+        x: Math.min(drag.startWorldX, wx),
+        y: Math.min(drag.startWorldY, wy),
+        width: Math.abs(wx - drag.startWorldX),
+        height: Math.abs(wy - drag.startWorldY),
+      };
+      marqueeRef.current = m;
+      const hits = boardRef.current.elements
+        .filter(
+          (el) =>
+            !el.isDeleted &&
+            el.type !== "frame" &&
+            rectsIntersect(m, getElementBounds(el))
+        )
+        .map((el) => el.id);
+      setSelection(hits);
+      return;
+    }
+
+    if (drag.mode === "move" && drag.moveOrigins) {
+      const dx = wx - drag.startWorldX;
+      const dy = wy - drag.startWorldY;
+      if (Math.hypot(dx, dy) > 1.5) drag.didMutate = true;
+      for (const orig of drag.moveOrigins) {
+        const el = boardRef.current.elements.find((item) => item.id === orig.id);
+        if (el) {
+          el.x = orig.x + dx;
+          el.y = orig.y + dy;
+        }
       }
+      if (drag.didMutate) setIsDirty(true);
+      return;
+    }
+
+    if (drag.mode === "resize" && drag.activeElementId && drag.origRect && drag.resizeHandle) {
+      const el = boardRef.current.elements.find((item) => item.id === drag.activeElementId);
+      if (!el) return;
+      const o = drag.origRect;
+      const dx = wx - drag.startWorldX;
+      const dy = wy - drag.startWorldY;
+      if (drag.resizeHandle.includes("e")) el.width = Math.max(40, o.width + dx);
+      if (drag.resizeHandle.includes("s")) el.height = Math.max(32, o.height + dy);
+      if (drag.resizeHandle.includes("w")) {
+        const nextW = Math.max(40, o.width - dx);
+        el.x = o.x + (o.width - nextW);
+        el.width = nextW;
+      }
+      if (drag.resizeHandle.includes("n")) {
+        const nextH = Math.max(32, o.height - dy);
+        el.y = o.y + (o.height - nextH);
+        el.height = nextH;
+      }
+      setIsDirty(true);
       return;
     }
 
@@ -868,7 +1190,7 @@ export function StageClient({
         const last = el.points[el.points.length - 1];
         const rx = wx - el.x;
         const ry = wy - el.y;
-        if (Math.hypot(rx - last[0], ry - last[1]) >= 2.5) {
+        if (Math.hypot(rx - last[0], ry - last[1]) >= 2.2) {
           el.points.push([rx, ry]);
         }
       }
@@ -888,14 +1210,46 @@ export function StageClient({
       } else {
         el.x = Math.min(drag.startWorldX, wx);
         el.y = Math.min(drag.startWorldY, wy);
-        el.width = Math.max(8, Math.abs(wx - drag.startWorldX));
-        el.height = Math.max(8, Math.abs(wy - drag.startWorldY));
+        el.width = Math.max(12, Math.abs(wx - drag.startWorldX));
+        el.height = Math.max(12, Math.abs(wy - drag.startWorldY));
       }
     }
   };
 
   const handlePointerUp = () => {
+    const drag = dragRef.current;
+    // Discard no-op undo snapshot on plain click
+    if (drag?.mode === "move" && !drag.didMutate) {
+      undoStackRef.current.pop();
+    }
+    marqueeRef.current = null;
     dragRef.current = null;
+    if (drag?.mode === "shape") {
+      setActiveTool("select");
+    }
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const { x: wx, y: wy } = screenToWorld(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      cameraRef.current
+    );
+    const hit = [...boardRef.current.elements]
+      .reverse()
+      .find((el) => hitTestElement(el, wx, wy));
+
+    if (hit && (hit.type === "text" || hit.type === "rect" || hit.type === "ellipse" || hit.type === "diamond" || hit.type === "badge")) {
+      setTextDraft({
+        editId: hit.id,
+        x: hit.x,
+        y: hit.y,
+        value: hit.type === "text" || hit.type === "badge" ? (hit.text ?? "") : (hit.label ?? ""),
+      });
+    } else if (!hit) {
+      setTextDraft({ x: wx, y: wy, value: "" });
+    }
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -906,9 +1260,9 @@ export function StageClient({
     const sy = e.clientY - rect.top;
     const cam = cameraRef.current;
 
-    if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > 0) {
-      const factor = e.deltaY < 0 ? 1.09 : 0.92;
-      const nextZoom = Math.max(0.12, Math.min(4.5, cam.zoom * factor));
+    if (e.ctrlKey || e.metaKey) {
+      const factor = e.deltaY < 0 ? 1.08 : 0.92;
+      const nextZoom = Math.max(0.08, Math.min(4.5, cam.zoom * factor));
       const worldX = sx / cam.zoom - cam.scrollX;
       const worldY = sy / cam.zoom - cam.scrollY;
       cameraRef.current = {
@@ -916,13 +1270,28 @@ export function StageClient({
         scrollX: sx / nextZoom - worldX,
         scrollY: sy / nextZoom - worldY,
       };
+    } else {
+      // Smooth two-finger / wheel panning just like a pro canvas
+      cameraRef.current = {
+        ...cam,
+        scrollX: cam.scrollX - e.deltaX / cam.zoom,
+        scrollY: cam.scrollY - e.deltaY / cam.zoom,
+      };
     }
   };
 
   const commitTextDraft = () => {
     if (!textDraft) return;
-    const trimmed = textDraft.value.trim();
-    if (trimmed) {
+    const val = textDraft.value.trim();
+    if (textDraft.editId) {
+      pushUndo();
+      const target = boardRef.current.elements.find((el) => el.id === textDraft.editId);
+      if (target) {
+        if (target.type === "text" || target.type === "badge") target.text = val;
+        else target.label = val;
+        setIsDirty(true);
+      }
+    } else if (val) {
       pushUndo();
       const activeFrameId = scenes[sceneIndex]?.frameId ?? null;
       const el: DrawlelElement = {
@@ -933,17 +1302,18 @@ export function StageClient({
         y: textDraft.y,
         width: 900,
         height: 60,
-        text: trimmed,
+        text: val,
         fontSize: 38,
         fontFamily: "chalk",
         textColor: inkColor,
         bold: true,
-        glow: true,
+        glow: false,
       };
       boardRef.current = {
         ...boardRef.current,
         elements: [...boardRef.current.elements, el],
       };
+      setSelection([el.id]);
       setIsDirty(true);
     }
     setTextDraft(null);
@@ -951,22 +1321,19 @@ export function StageClient({
   };
 
   const cursorClass =
-    activeTool === "hand"
+    isSpacePanning || activeTool === "hand"
       ? "cursor-grab active:cursor-grabbing"
-      : activeTool === "laser"
-        ? "cursor-crosshair"
+      : activeTool === "select"
+        ? "cursor-default"
         : activeTool === "text"
           ? "cursor-text"
-          : activeTool === "select"
-            ? "cursor-default"
-            : "cursor-crosshair";
-
-  const activeScene = scenes[sceneIndex];
+          : "cursor-crosshair";
 
   return (
     <div
       ref={containerRef}
-      className="relative h-screen w-screen overflow-hidden bg-[#0c1118] select-none"
+      onContextMenu={(e) => e.preventDefault()}
+      className="relative h-screen w-screen overflow-hidden bg-[#050806] select-none"
     >
       <canvas
         ref={canvasRef}
@@ -975,31 +1342,195 @@ export function StageClient({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}
       />
 
-      {/* Validation banner (hidden in OBS clean mode) */}
+      {/* Validation error strip */}
       {!cleanMode && validation.errors.length > 0 && (
-        <div className="fixed left-4 top-4 z-40 max-w-md rounded-lg border border-rose-400/40 bg-rose-950/90 px-3.5 py-2 text-xs text-rose-100 backdrop-blur">
-          <strong className="font-semibold">Validation error:</strong>{" "}
-          {validation.errors[0].message}
+        <div className="fixed left-1/2 top-4 z-40 max-w-md -translate-x-1/2 rounded-lg border border-rose-400/40 bg-[#1a0b0d]/95 px-3.5 py-2 text-xs text-rose-100 backdrop-blur">
+          <strong>Validation:</strong> {validation.errors[0].message}
         </div>
       )}
 
-      {/* Live MCP indicator (never shown in clean mode) */}
-      {!cleanMode && mcpLiveBadge && (
-        <div className="fixed right-4 top-4 z-40 inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-[#121923]/95 px-3 py-1.5 text-xs font-medium text-sky-200 backdrop-blur">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-sky-400" />
-          MCP agent updated board
+      {/* Top-Left Minimal Pill (Home + Steps) */}
+      {!cleanMode && (
+        <div className="fixed left-4 top-4 z-40 flex items-center gap-2">
+          <Link
+            href="/"
+            title="All boards"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#1d2922] bg-[#0b100d]/90 text-slate-400 transition hover:border-[#2e4438] hover:text-[#f4f7f5]"
+          >
+            <Home className="h-4 w-4" />
+          </Link>
+          <button
+            type="button"
+            onClick={() => setShowStepsDrawer((v) => !v)}
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#1d2922] bg-[#0b100d]/90 px-3 text-xs font-medium text-slate-200 transition hover:border-[#2e4438]"
+          >
+            <List className="h-3.5 w-3.5 text-[#4ade80]" />
+            Steps
+          </button>
+          {mcpLiveBadge && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#4ade80]/30 bg-[#0b1710]/95 px-2.5 py-1.5 text-[11px] font-medium text-[#4ade80]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#4ade80]" />
+              MCP Live
+            </span>
+          )}
         </div>
       )}
 
-      {/* Inline chalk text entry modal */}
+      {/* Minimal Left Vertical Tool Rail */}
+      {!cleanMode && (
+        <div className="fixed left-4 top-1/2 z-40 flex -translate-y-1/2 flex-col items-center gap-1 rounded-xl border border-[#1d2922] bg-[#0b100d]/92 p-1.5 backdrop-blur">
+          {[
+            { id: "select", label: "Select & Multi-select (V)", icon: MousePointer2 },
+            { id: "hand", label: "Pan Canvas (H / Space+Drag)", icon: Hand },
+            { id: "pen", label: "Chalk Pen (D)", icon: PenTool },
+            { id: "rect", label: "Hatched Card (B)", icon: Square },
+            { id: "ellipse", label: "Chalk Circle (C)", icon: Circle },
+            { id: "diamond", label: "Decision Diamond", icon: Diamond },
+            { id: "arrow", label: "Flow Arrow (W)", icon: ArrowRight },
+            { id: "text", label: "Chalk Text (T)", icon: Type },
+            { id: "laser", label: "Laser Pointer (L)", icon: Sparkles },
+            { id: "highlighter", label: "Highlighter", icon: Highlighter },
+            { id: "eraser", label: "Eraser (E)", icon: Eraser },
+          ].map((tool) => {
+            const Icon = tool.icon;
+            const active = activeTool === tool.id;
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => setActiveTool(tool.id as ToolKey)}
+                title={tool.label}
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${
+                  active
+                    ? "bg-[#4ade80]/15 text-[#4ade80] ring-1 ring-[#4ade80]/45"
+                    : "text-slate-400 hover:bg-[#141e18] hover:text-slate-100"
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+              </button>
+            );
+          })}
+
+          <div className="my-1 h-px w-5 bg-[#1d2922]" />
+
+          {/* Vertical Chalk Color Dots */}
+          <div className="flex flex-col items-center gap-1.5 py-0.5">
+            {CHALK_SWATCHES.map((s) => (
+              <button
+                key={s.color}
+                type="button"
+                title={`${s.name} chalk`}
+                onClick={() => {
+                  setInkColor(s.color);
+                  if (selectedIdsRef.current.size > 0) {
+                    pushUndo();
+                    for (const el of boardRef.current.elements) {
+                      if (!el.isDeleted && selectedIdsRef.current.has(el.id)) {
+                        el.stroke = s.color;
+                        if (el.type === "text" || el.type === "badge") {
+                          el.textColor = s.color;
+                        }
+                      }
+                    }
+                    setIsDirty(true);
+                  }
+                }}
+                className={`h-3.5 w-3.5 rounded-full transition ${
+                  inkColor === s.color
+                    ? "scale-110 ring-2 ring-white ring-offset-1 ring-offset-[#0b100d]"
+                    : "opacity-75 hover:opacity-100"
+                }`}
+                style={{ backgroundColor: s.color }}
+              />
+            ))}
+          </div>
+
+          {selectionCount > 0 && (
+            <>
+              <div className="my-1 h-px w-5 bg-[#1d2922]" />
+              <button
+                type="button"
+                onClick={duplicateSelected}
+                title="Duplicate selected (Ctrl/Cmd+D)"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-[#141e18] hover:text-[#4ade80]"
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={deleteSelected}
+                title="Delete selected (Del)"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-300 hover:bg-rose-500/15"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Optional Right Collapsible Steps Drawer */}
+      {!cleanMode && showStepsDrawer && (
+        <aside className="fixed bottom-16 right-4 top-4 z-40 flex w-64 flex-col rounded-xl border border-[#1d2922] bg-[#0b100d]/95 p-3.5 backdrop-blur">
+          <div className="mb-3 flex items-center justify-between">
+            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Scenes
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowStepsDrawer(false)}
+              className="rounded p-1 text-slate-400 hover:bg-[#141e18] hover:text-slate-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="flex-1 space-y-1 overflow-y-auto pr-1">
+            {scenes.map((scene, idx) => {
+              const active = !overviewMode && idx === sceneIndex;
+              return (
+                <button
+                  key={scene.id}
+                  type="button"
+                  onClick={() => goToScene(idx)}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                    active
+                      ? "bg-[#4ade80]/12 font-semibold text-[#4ade80]"
+                      : "text-slate-400 hover:bg-[#141e18] hover:text-slate-100"
+                  }`}
+                >
+                  <span
+                    className={`font-mono text-[11px] ${
+                      active ? "text-[#4ade80]" : "text-slate-600"
+                    }`}
+                  >
+                    {String(idx + 1).padStart(2, "0")}
+                  </span>
+                  <span className="truncate">{scene.title}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={openPresenterWindow}
+            className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg border border-[#1d2922] bg-[#111915] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#2e4438]"
+          >
+            <NotebookPen className="h-3.5 w-3.5 text-[#4ade80]" />
+            Open Hidden Notes
+          </button>
+        </aside>
+      )}
+
+      {/* Text Edit / Create Modal */}
       {textDraft && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-xl border border-[#263245] bg-[#121923] p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border border-[#1d2922] bg-[#0b100d] p-4">
             <p className="mb-2 text-xs font-medium text-slate-300">
-              Add chalk label
+              {textDraft.editId ? "Edit chalk text" : "Add chalk text"}
             </p>
             <textarea
               value={textDraft.value}
@@ -1016,162 +1547,112 @@ export function StageClient({
               }}
               rows={2}
               autoFocus
-              placeholder="Type your note..."
-              className="w-full rounded-lg border border-[#263245] bg-[#0c1118] px-3 py-2 text-sm text-[#f2f5f9] focus:border-sky-400 focus:outline-none"
+              placeholder="Type your chalk label..."
+              className="w-full rounded-lg border border-[#1d2922] bg-[#050806] px-3 py-2 text-sm text-[#f4f7f5] focus:border-[#4ade80] focus:outline-none"
             />
             <div className="mt-3 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setTextDraft(null)}
-                className="rounded-lg border border-[#263245] px-3 py-1.5 text-xs text-slate-300"
+                className="rounded-lg border border-[#1d2922] px-3 py-1.5 text-xs text-slate-300"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={commitTextDraft}
-                className="rounded-lg bg-sky-400 px-3.5 py-1.5 text-xs font-semibold text-[#0c1118]"
+                className="rounded-lg bg-[#4ade80] px-3.5 py-1.5 text-xs font-semibold text-[#050806]"
               >
-                Place
+                Apply
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Zero-chrome OBS Clean Mode hides 100% of this HUD */}
+      {/* Bottom Minimal Stepper Bar — 100% hidden in OBS Clean Mode (P) */}
       {!cleanMode && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-3">
-          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[#263245] bg-[#121923]/95 px-2.5 py-2 shadow-2xl backdrop-blur">
-            <Link
-              href="/"
-              title="Back to boards"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-[#182230] hover:text-slate-100"
-            >
-              <Home className="h-4 w-4" />
-            </Link>
-
-            <div className="mx-0.5 h-5 w-px bg-[#263245]" />
-
-            {/* Scene Navigation */}
+        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-[#1d2922] bg-[#0b100d]/92 px-3 py-2 backdrop-blur">
             <button
               type="button"
               onClick={() => goToScene(sceneIndex - 1)}
-              disabled={sceneIndex === 0}
+              disabled={sceneIndex === 0 && !overviewMode}
               title="Previous scene (←)"
-              className="rounded-lg p-1.5 text-slate-300 hover:bg-[#182230] disabled:opacity-30"
+              className="rounded-md p-1 text-slate-300 hover:bg-[#141e18] disabled:opacity-30"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
 
-            <select
-              aria-label="Select scene"
-              value={sceneIndex}
-              onChange={(e) => goToScene(Number(e.target.value))}
-              className="max-w-[190px] rounded-lg border border-[#263245] bg-[#0c1118] px-2.5 py-1 text-xs font-medium text-slate-200 focus:border-sky-400 focus:outline-none"
-            >
-              {scenes.map((scene, idx) => (
-                <option key={scene.id} value={idx}>
-                  {String(idx + 1).padStart(2, "0")} · {scene.title}
-                </option>
-              ))}
-            </select>
-
-            <span className="px-1 font-mono text-[11px] text-slate-400">
-              {sceneIndex + 1}/{scenes.length}
-            </span>
-
-            <button
-              type="button"
-              onClick={() => goToScene(sceneIndex + 1)}
-              disabled={sceneIndex >= scenes.length - 1}
-              title="Next scene (→)"
-              className="rounded-lg p-1.5 text-slate-300 hover:bg-[#182230] disabled:opacity-30"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={replaySceneAnimation}
-              title="Replay chalk draw-on animation (A)"
-              className="rounded-lg p-1.5 text-sky-300 hover:bg-sky-500/15"
-            >
-              <Play className="h-3.5 w-3.5" />
-            </button>
-
-            <div className="mx-0.5 h-5 w-px bg-[#263245]" />
-
-            {/* Native Chalk Tools */}
-            {[
-              { id: "laser", label: "Laser (L)", icon: Sparkles, activeClass: "bg-rose-500/20 text-rose-300 ring-1 ring-rose-400/50" },
-              { id: "pen", label: "Chalk Pen (D)", icon: PenTool, activeClass: "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/50" },
-              { id: "highlighter", label: "Highlighter (H)", icon: Highlighter, activeClass: "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/50" },
-              { id: "rect", label: "Box (B)", icon: Square, activeClass: "bg-slate-600/40 text-slate-100" },
-              { id: "ellipse", label: "Ellipse (O)", icon: Circle, activeClass: "bg-slate-600/40 text-slate-100" },
-              { id: "arrow", label: "Animated Arrow (W)", icon: ArrowRight, activeClass: "bg-slate-600/40 text-slate-100" },
-              { id: "text", label: "Chalk Text (T)", icon: Type, activeClass: "bg-slate-600/40 text-slate-100" },
-              { id: "select", label: "Select & Move (V)", icon: MousePointer2, activeClass: "bg-slate-600/40 text-slate-100" },
-              { id: "eraser", label: "Eraser (E)", icon: Eraser, activeClass: "bg-slate-600/40 text-slate-100" },
-              { id: "hand", label: "Pan Hand", icon: Hand, activeClass: "bg-slate-600/40 text-slate-100" },
-            ].map((tool) => {
-              const Icon = tool.icon;
-              const isActive = activeTool === tool.id;
-              return (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={() => setActiveTool(tool.id as ToolKey)}
-                  title={tool.label}
-                  className={`rounded-lg p-1.5 transition ${
-                    isActive
-                      ? tool.activeClass
-                      : "text-slate-400 hover:bg-[#182230] hover:text-slate-100"
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                </button>
-              );
-            })}
-
-            {/* Compact Chalk Color Swatches */}
-            <div className="mx-1 flex items-center gap-1">
-              {CHALK_SWATCHES.map((s) => (
-                <button
-                  key={s.color}
-                  type="button"
-                  title={`${s.name} chalk`}
-                  onClick={() => setInkColor(s.color)}
-                  className={`h-3.5 w-3.5 rounded-full transition ${
-                    inkColor === s.color
-                      ? "ring-2 ring-white ring-offset-1 ring-offset-[#121923]"
-                      : "opacity-70 hover:opacity-100"
-                  }`}
-                  style={{ backgroundColor: s.color }}
-                />
-              ))}
+            {/* Clean Scene Dot Stepper */}
+            <div className="flex items-center gap-1.5 px-1">
+              {scenes.map((scene, idx) => {
+                const active = !overviewMode && idx === sceneIndex;
+                return (
+                  <button
+                    key={scene.id}
+                    type="button"
+                    onClick={() => goToScene(idx)}
+                    title={`${idx + 1}. ${scene.title}`}
+                    className={`h-2 rounded-full transition-all ${
+                      active
+                        ? "w-5 bg-[#4ade80]"
+                        : "w-2 bg-[#25332b] hover:bg-[#3f594b]"
+                    }`}
+                  />
+                );
+              })}
             </div>
 
             <button
               type="button"
-              onClick={() => setShowDust((v) => !v)}
-              title="Toggle ambient chalk dust (G)"
-              className={`rounded-lg p-1.5 transition ${
-                showDust
-                  ? "text-sky-300 hover:bg-[#182230]"
-                  : "text-slate-500 hover:bg-[#182230]"
+              onClick={() => goToScene(sceneIndex + 1)}
+              disabled={sceneIndex >= scenes.length - 1 && !overviewMode}
+              title="Next scene (→)"
+              className="rounded-md p-1 text-slate-300 hover:bg-[#141e18] disabled:opacity-30"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+
+            <div className="mx-0.5 h-4 w-px bg-[#1d2922]" />
+
+            <button
+              type="button"
+              onClick={toggleOverview}
+              title="Whole board overview (0 / O)"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                overviewMode
+                  ? "bg-[#4ade80] text-[#050806]"
+                  : "bg-[#4ade80]/15 text-[#4ade80] hover:bg-[#4ade80]/25"
               }`}
             >
-              <Wind className="h-4 w-4" />
+              <LayoutGrid className="h-3.5 w-3.5" />
+              whole board
             </button>
 
             <button
               type="button"
-              onClick={() => moveCameraToScene(sceneIndex, 320)}
-              title="Re-fit frame (R)"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-[#182230] hover:text-slate-100"
+              onClick={() => {
+                sceneEnteredMsRef.current = performance.now();
+              }}
+              title="Replay chalk draw-on (A)"
+              className="rounded-md p-1.5 text-slate-400 hover:bg-[#141e18] hover:text-[#4ade80]"
             >
-              <RotateCcw className="h-4 w-4" />
+              <Play className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={openPresenterWindow}
+              title="Open hidden Presenter Notes (N)"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-300 hover:bg-[#141e18]"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  presenterConnected ? "bg-[#4ade80]" : "bg-slate-600"
+                }`}
+              />
+              <NotebookPen className="h-3.5 w-3.5" />
             </button>
 
             {isDirty && (
@@ -1179,65 +1660,38 @@ export function StageClient({
                 <button
                   type="button"
                   onClick={resetEphemeralInk}
-                  title="Clear ephemeral live ink (C)"
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-400/20"
+                  title="Discard unsaved edits"
+                  className="rounded-md px-2 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-400/10"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Clear
+                  Reset
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveBoard}
                   disabled={saving}
                   title="Save to board.drawlel.json (Ctrl/Cmd+S)"
-                  className="inline-flex items-center gap-1 rounded-lg border border-teal-400/40 bg-teal-400/15 px-2.5 py-1 text-[11px] font-medium text-teal-200 hover:bg-teal-400/25 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md bg-[#4ade80]/20 px-2.5 py-1 text-[11px] font-semibold text-[#4ade80] hover:bg-[#4ade80]/30"
                 >
-                  <Save className="h-3.5 w-3.5" />
-                  {saving ? "Saving..." : "Save"}
+                  <Save className="h-3 w-3" />
+                  {saving ? "..." : "Save"}
                 </button>
               </>
             )}
 
             {notice && (
-              <span className="px-1.5 text-[11px] font-medium text-teal-300">
+              <span className="px-1 text-[11px] font-medium text-[#4ade80]">
                 {notice}
               </span>
             )}
 
-            <div className="mx-0.5 h-5 w-px bg-[#263245]" />
-
-            <button
-              type="button"
-              onClick={openPresenterWindow}
-              title="Open synced Presenter Notes (N)"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#263245] bg-[#182230] px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-slate-500"
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  presenterConnected ? "bg-teal-400" : "bg-slate-500"
-                }`}
-              />
-              <NotebookPen className="h-3.5 w-3.5" />
-              Notes
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              title="Fullscreen (F)"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-[#182230] hover:text-slate-100"
-            >
-              <Maximize2 className="h-4 w-4" />
-            </button>
-
             <button
               type="button"
               onClick={toggleCleanMode}
-              title={`Hide all UI for OBS recording (P) — ${activeScene?.title ?? ""}`}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-400 px-3 py-1 text-xs font-semibold text-[#0c1118] transition hover:bg-sky-300"
+              title="Zero-chrome OBS clean mode (P)"
+              className="inline-flex items-center gap-1 rounded-md border border-[#1d2922] bg-[#111915] px-2 py-1 text-[11px] font-medium text-slate-300 hover:border-[#2e4438] hover:text-white"
             >
-              <EyeOff className="h-3.5 w-3.5" />
-              Clean (P)
+              <EyeOff className="h-3 w-3" />
+              P
             </button>
           </div>
         </div>

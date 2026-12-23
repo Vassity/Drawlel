@@ -4,6 +4,7 @@ import type {
   DrawlelElement,
 } from "../lib/types";
 import { easeOutCubic } from "../lib/camera";
+import { drawChalkIcon } from "./chalkIcons";
 
 export interface LaserPoint {
   x: number;
@@ -21,6 +22,13 @@ export interface DustMote {
   phase: number;
 }
 
+export interface MarqueeRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface RenderOptions {
   camera: CameraState;
   viewportW: number;
@@ -29,15 +37,16 @@ export interface RenderOptions {
   sceneElapsedMs: number;
   animateDrawOn: boolean;
   cleanMode: boolean;
+  overviewMode: boolean;
   activeFrameId: string | null;
-  selectedId: string | null;
+  selectedIds: Set<string>;
+  marquee: MarqueeRect | null;
   laserTrail: LaserPoint[];
   dustMotes: DustMote[];
   showDust: boolean;
   grainPattern: CanvasPattern | null;
 }
 
-/** Deterministic fast PRNG so chalk texture never flickers frame to frame. */
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -58,11 +67,15 @@ function hashId(id: string): number {
   return h >>> 0;
 }
 
+/**
+ * Pure deep velvety dark blackboard tooth texture (#050806).
+ * Subtle organic micro-grain only — zero washed-out bright haze.
+ */
 export function createChalkGrainPattern(
   ctx: CanvasRenderingContext2D,
-  baseBg = "#0c1118"
+  baseBg = "#050806"
 ): CanvasPattern | null {
-  const size = 384;
+  const size = 256;
   const off = document.createElement("canvas");
   off.width = size;
   off.height = size;
@@ -72,60 +85,43 @@ export function createChalkGrainPattern(
   g.fillStyle = baseBg;
   g.fillRect(0, 0, size, size);
 
-  const rand = mulberry32(42071);
-
-  // Subtle wiped-chalkboard horizontal cloud smudges
-  for (let i = 0; i < 18; i++) {
-    const cx = rand() * size;
-    const cy = rand() * size;
-    const rx = 50 + rand() * 140;
-    const ry = 18 + rand() * 44;
-    const grad = g.createRadialGradient(cx, cy, 4, cx, cy, rx);
-    grad.addColorStop(0, `rgba(210, 224, 242, ${(0.012 + rand() * 0.016).toFixed(4)})`);
-    grad.addColorStop(1, "rgba(210, 224, 242, 0)");
-    g.save();
-    g.translate(cx, cy);
-    g.scale(1, ry / rx);
-    g.translate(-cx, -cy);
-    g.fillStyle = grad;
-    g.fillRect(cx - rx, cy - rx, rx * 2, rx * 2);
-    g.restore();
-  }
-
-  // Fine matte mineral slate tooth / chalk micro-grain
-  for (let i = 0; i < 4200; i++) {
+  const rand = mulberry32(73319);
+  for (let i = 0; i < 1900; i++) {
     const x = Math.floor(rand() * size);
     const y = Math.floor(rand() * size);
-    const bright = rand() > 0.35;
-    const a = bright ? 0.015 + rand() * 0.032 : 0.02 + rand() * 0.03;
-    g.fillStyle = bright
-      ? `rgba(232, 240, 250, ${a.toFixed(3)})`
+    const light = rand() > 0.45;
+    const a = light ? 0.012 + rand() * 0.018 : 0.02 + rand() * 0.03;
+    g.fillStyle = light
+      ? `rgba(215, 232, 222, ${a.toFixed(3)})`
       : `rgba(0, 0, 0, ${a.toFixed(3)})`;
-    const w = rand() > 0.85 ? 2 : 1;
-    g.fillRect(x, y, w, 1);
+    g.fillRect(x, y, 1, 1);
   }
 
   return ctx.createPattern(off, "repeat");
 }
 
-export function createDustMotes(count = 36): DustMote[] {
+export function createDustMotes(count = 28): DustMote[] {
   const rand = mulberry32(99173);
   const motes: DustMote[] = [];
   for (let i = 0; i < count; i++) {
     motes.push({
       x: rand(),
       y: rand(),
-      vx: (rand() - 0.5) * 0.008,
-      vy: -0.003 - rand() * 0.008,
-      size: 0.9 + rand() * 1.9,
-      alpha: 0.06 + rand() * 0.14,
+      vx: (rand() - 0.5) * 0.006,
+      vy: -0.002 - rand() * 0.005,
+      size: 0.8 + rand() * 1.4,
+      alpha: 0.03 + rand() * 0.075,
       phase: rand() * Math.PI * 2,
     });
   }
   return motes;
 }
 
-function getFontCss(family: DrawlelElement["fontFamily"], size: number, bold = false): string {
+function getFontCss(
+  family: DrawlelElement["fontFamily"],
+  size: number,
+  bold = false
+): string {
   const weight = bold ? "700" : "500";
   if (family === "mono") {
     return `${weight} ${size}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
@@ -133,16 +129,15 @@ function getFontCss(family: DrawlelElement["fontFamily"], size: number, bold = f
   if (family === "sans") {
     return `${weight} ${size}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
   }
-  // Organic chalk-style crisp display stack (offline-safe)
   return `${weight} ${size}px "Chalkboard SE", "Segoe Print", "Bradley Hand", "Comic Neue", ui-sans-serif, system-ui, sans-serif`;
 }
 
-/** Subdivides a polyline and adds subtle deterministic chalk wobble. */
+/** Deterministic sketchy chalk wobble along polyline segments. */
 function buildChalkPath(
   pts: Array<[number, number]>,
   seed: number,
   wobbleAmp: number,
-  segmentLen = 18
+  segmentLen = 22
 ): Array<[number, number]> {
   if (pts.length < 2) return pts;
   const rand = mulberry32(seed);
@@ -162,14 +157,52 @@ function buildChalkPath(
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
       const taper = Math.sin(t * Math.PI);
-      const jitter = s === steps ? 0 : (rand() - 0.5) * 2 * wobbleAmp * (0.45 + 0.55 * taper);
+      const jitter =
+        s === steps
+          ? (rand() - 0.5) * wobbleAmp * 0.45
+          : (rand() - 0.5) * 2 * wobbleAmp * (0.4 + 0.6 * taper);
       out.push([x1 + dx * t + nx * jitter, y1 + dy * t + ny * jitter]);
     }
   }
   return out;
 }
 
-/** Slices a polyline up to `progress` (0..1) by arc length for draw-on animation. */
+/** Smooth Catmull-Rom curve interpolation for organic flowing chalk arrows. */
+function smoothSplinePoints(
+  controlPts: Array<[number, number]>,
+  samplesPerSeg = 14
+): Array<[number, number]> {
+  if (controlPts.length < 3) return controlPts;
+  const pts: Array<[number, number]> = [];
+  const n = controlPts.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = controlPts[Math.max(0, i - 1)];
+    const p1 = controlPts[i];
+    const p2 = controlPts[i + 1];
+    const p3 = controlPts[Math.min(n - 1, i + 2)];
+    for (let s = 0; s < samplesPerSeg; s++) {
+      const t = s / samplesPerSeg;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const x =
+        0.5 *
+        (2 * p1[0] +
+          (-p0[0] + p2[0]) * t +
+          (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 +
+          (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+      const y =
+        0.5 *
+        (2 * p1[1] +
+          (-p0[1] + p2[1]) * t +
+          (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
+          (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+      pts.push([x, y]);
+    }
+  }
+  pts.push(controlPts[n - 1]);
+  return pts;
+}
+
 function slicePolylineByProgress(
   pts: Array<[number, number]>,
   progress: number
@@ -234,7 +267,7 @@ function pointAlongPolyline(
     lens.push(d);
     total += d;
   }
-  const target = total * ((t % 1) + 1) % total;
+  const target = total * (((t % 1) + 1) % 1);
   let acc = 0;
   for (let i = 0; i < lens.length; i++) {
     if (acc + lens[i] >= target) {
@@ -265,9 +298,8 @@ function roundedRectPoints(
     [x + rad, y + rad, Math.PI, Math.PI * 1.5],
   ];
   for (const [cx, cy, a0, a1] of corners) {
-    const steps = 4;
-    for (let i = 0; i <= steps; i++) {
-      const a = a0 + ((a1 - a0) * i) / steps;
+    for (let i = 0; i <= 3; i++) {
+      const a = a0 + ((a1 - a0) * i) / 3;
       pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
     }
   }
@@ -275,7 +307,10 @@ function roundedRectPoints(
   return pts;
 }
 
-function tracePolyline(ctx: CanvasRenderingContext2D, pts: Array<[number, number]>) {
+function tracePolyline(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<[number, number]>
+) {
   if (pts.length < 2) return;
   ctx.beginPath();
   ctx.moveTo(pts[0][0], pts[0][1]);
@@ -284,7 +319,55 @@ function tracePolyline(ctx: CanvasRenderingContext2D, pts: Array<[number, number
   }
 }
 
-/** Authentic multi-pass chalk stroke renderer. */
+/**
+ * Crisp diagonal chalk hachure / cross-hatch fill inside the current clip region.
+ * Gives Drawlel cards that unmistakable hand-drawn studio blackboard texture.
+ */
+function drawChalkHachureFill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: string,
+  alpha: number,
+  seed: number,
+  cross = false,
+  spacing = 15
+) {
+  const rand = mulberry32(seed ^ 0x3b71);
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = "round";
+  ctx.globalAlpha = alpha;
+
+  const span = w + h;
+  ctx.beginPath();
+  for (let d = -h; d < span; d += spacing) {
+    const jitter = (rand() - 0.5) * 1.8;
+    const x1 = x + d + jitter;
+    const y1 = y + h + 4;
+    const x2 = x + d + h * 0.92 + jitter;
+    const y2 = y - 4;
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+  }
+  if (cross) {
+    for (let d = -h; d < span; d += spacing * 1.15) {
+      const jitter = (rand() - 0.5) * 1.8;
+      ctx.moveTo(x + d + jitter, y - 4);
+      ctx.lineTo(x + d + h * 0.92 + jitter, y + h + 4);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Authentic double-pass hand-sketched chalk stroke.
+ * Looks organic, warm, tactile, and razor-sharp on deep #050806 blackboard.
+ */
 function strokeChalkPolyline(
   ctx: CanvasRenderingContext2D,
   pts: Array<[number, number]>,
@@ -300,12 +383,9 @@ function strokeChalkPolyline(
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  if (dashed) {
-    ctx.setLineDash([width * 3.8, width * 2.8]);
-  }
 
   if (highlighter) {
-    ctx.globalAlpha = alpha * 0.42;
+    ctx.globalAlpha = alpha * 0.36;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     tracePolyline(ctx, pts);
@@ -314,43 +394,32 @@ function strokeChalkPolyline(
     return;
   }
 
-  // Pass 1: subtle soft chalk halo / board dust glow
-  ctx.globalAlpha = alpha * 0.22;
+  if (dashed) {
+    ctx.setLineDash([width * 3.4, width * 2.5]);
+  }
+
+  // Pass 1: subtle soft color halo for high-contrast studio pop on pure black
+  ctx.globalAlpha = alpha * 0.16;
   ctx.strokeStyle = color;
-  ctx.lineWidth = width * 2.1;
+  ctx.lineWidth = width * 2.25;
   tracePolyline(ctx, pts);
   ctx.stroke();
 
-  // Pass 2: textured chalk stick primary body
-  ctx.globalAlpha = alpha * 0.88;
+  // Pass 2: primary chalk stroke
+  ctx.globalAlpha = alpha * 0.94;
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   tracePolyline(ctx, pts);
   ctx.stroke();
 
-  // Pass 3: crisp chalk highlight filament slightly offset
-  ctx.globalAlpha = alpha * 0.45;
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = Math.max(0.8, width * 0.34);
-  tracePolyline(ctx, pts);
-  ctx.stroke();
-
-  // Sparse seeded chalk dust flecks along edge
-  if (!dashed) {
-    const rand = mulberry32(seed ^ 0x51a7);
-    ctx.setLineDash([]);
-    ctx.fillStyle = color;
-    const step = Math.max(2, Math.floor(pts.length / 26));
-    for (let i = 0; i < pts.length; i += step) {
-      if (rand() > 0.55) continue;
-      const [px, py] = pts[i];
-      const ox = (rand() - 0.5) * width * 1.9;
-      const oy = (rand() - 0.5) * width * 1.9;
-      ctx.globalAlpha = alpha * (0.14 + rand() * 0.24);
-      ctx.beginPath();
-      ctx.arc(px + ox, py + oy, 0.55 + rand() * 0.9, 0, Math.PI * 2);
-      ctx.fill();
-    }
+  // Pass 3: subtle offset second hand-sketch pass (sells real hand-drawn character!)
+  if (!dashed && pts.length >= 3) {
+    const sketchOffset = buildChalkPath(pts, seed ^ 0x9931, 0.95, 28);
+    ctx.globalAlpha = alpha * 0.42;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1, width * 0.56);
+    tracePolyline(ctx, sketchOffset);
+    ctx.stroke();
   }
 
   ctx.restore();
@@ -364,7 +433,7 @@ function drawWrappedText(
   maxWidth: number,
   fontSize: number,
   align: "left" | "center" | "right" = "left"
-) {
+): number {
   const lineHeight = fontSize * 1.28;
   const paragraphs = text.split("\n");
   const lines: string[] = [];
@@ -395,11 +464,17 @@ function drawWrappedText(
   ctx.textAlign = align;
   ctx.textBaseline = "top";
   const anchorX =
-    align === "center" ? x + maxWidth / 2 : align === "right" ? x + maxWidth : x;
+    align === "center"
+      ? x + maxWidth / 2
+      : align === "right"
+        ? x + maxWidth
+        : x;
 
   lines.forEach((line, idx) => {
     ctx.fillText(line, anchorX, y + idx * lineHeight);
   });
+
+  return lines.length * lineHeight;
 }
 
 function elementDrawProgress(
@@ -408,14 +483,200 @@ function elementDrawProgress(
   totalInFrame: number,
   opts: RenderOptions
 ): number {
-  if (!opts.animateDrawOn || el.type === "frame" || el.type === "stroke") {
+  if (
+    !opts.animateDrawOn ||
+    opts.overviewMode ||
+    el.type === "frame" ||
+    el.type === "stroke"
+  ) {
     return 1;
   }
-  const perItemDelay = Math.min(95, 920 / Math.max(1, totalInFrame));
-  const duration = 420;
+  const perItemDelay = Math.min(82, 860 / Math.max(1, totalInFrame));
+  const duration = 380;
   const start = orderRank * perItemDelay;
   const raw = (opts.sceneElapsedMs - start) / duration;
   return easeOutCubic(Math.max(0, Math.min(1, raw)));
+}
+
+function drawGraph(
+  ctx: CanvasRenderingContext2D,
+  el: DrawlelElement,
+  progress: number,
+  seed: number
+) {
+  const padL = 72;
+  const padR = 36;
+  const padT = 64;
+  const padB = 56;
+  const gx = el.x + padL;
+  const gy = el.y + padT;
+  const gw = Math.max(40, el.width - padL - padR);
+  const gh = Math.max(40, el.height - padT - padB);
+  const axisColor = "#64746c";
+
+  // Subtle card frame with diagonal hachure backdrop
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(el.x, el.y, el.width, el.height, el.radius ?? 18);
+  ctx.fillStyle = "rgba(8, 12, 10, 0.9)";
+  ctx.fill();
+  ctx.clip();
+  drawChalkHachureFill(
+    ctx,
+    el.x,
+    el.y,
+    el.width,
+    el.height,
+    el.stroke ?? "#4ade80",
+    0.055,
+    seed,
+    false,
+    20
+  );
+  ctx.restore();
+
+  const framePts = buildChalkPath(
+    roundedRectPoints(el.x, el.y, el.width, el.height, el.radius ?? 18),
+    seed,
+    1.1,
+    26
+  );
+  strokeChalkPolyline(
+    ctx,
+    slicePolylineByProgress(framePts, progress).pts,
+    el.stroke ?? "#4ade80",
+    2.4,
+    0.9,
+    seed
+  );
+
+  // Title
+  if (el.label) {
+    ctx.save();
+    ctx.globalAlpha = progress;
+    ctx.fillStyle = el.textColor ?? "#f4f7f5";
+    ctx.font = getFontCss("chalk", 24, true);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(el.label, el.x + 28, el.y + 18);
+    ctx.restore();
+  }
+
+  // Sketchy grid lines
+  ctx.save();
+  ctx.strokeStyle = "rgba(148, 168, 158, 0.14)";
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([6, 8]);
+  for (let i = 1; i <= 3; i++) {
+    const yy = gy + (gh * i) / 4;
+    ctx.beginPath();
+    ctx.moveTo(gx, yy);
+    ctx.lineTo(gx + gw, yy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Axes
+  const xAxis = buildChalkPath([[gx, gy + gh], [gx + gw, gy + gh]], seed + 3, 0.8);
+  const yAxis = buildChalkPath([[gx, gy + gh], [gx, gy]], seed + 5, 0.8);
+  strokeChalkPolyline(ctx, xAxis, axisColor, 2.2, 0.85, seed + 3);
+  strokeChalkPolyline(ctx, yAxis, axisColor, 2.2, 0.85, seed + 5);
+
+  const seriesList = el.graphSeries ?? [];
+  const allVals = seriesList.flatMap((s) => s.values);
+  const maxVal = Math.max(1, ...allVals);
+
+  if (el.graphType === "bars" && seriesList.length > 0) {
+    const count = Math.max(1, seriesList[0].values.length);
+    const groupW = gw / count;
+    const barW = Math.min(48, (groupW * 0.72) / seriesList.length);
+
+    seriesList.forEach((series, sIdx) => {
+      series.values.forEach((val, i) => {
+        const bh = (val / maxVal) * gh * 0.9 * progress;
+        const bx =
+          gx +
+          i * groupW +
+          (groupW - barW * seriesList.length) / 2 +
+          sIdx * barW;
+        const by = gy + gh - bh;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(bx + 2, by, Math.max(4, barW - 4), Math.max(2, bh), 4);
+        ctx.fillStyle = "rgba(5, 8, 6, 0.85)";
+        ctx.fill();
+        ctx.clip();
+        drawChalkHachureFill(ctx, bx, by, barW, bh, series.color, 0.42, seed + i * 17 + sIdx, false, 8);
+        ctx.restore();
+        const bPts = buildChalkPath(
+          roundedRectPoints(bx + 2, by, Math.max(4, barW - 4), Math.max(2, bh), 4),
+          seed + i * 11,
+          0.6,
+          18
+        );
+        strokeChalkPolyline(ctx, bPts, series.color, 2.2, 0.95, seed + i * 11);
+      });
+    });
+  } else {
+    seriesList.forEach((series, sIdx) => {
+      const vals = series.values;
+      if (vals.length < 2) return;
+      const pts: Array<[number, number]> = vals.map((v, i) => [
+        gx + (gw * i) / (vals.length - 1),
+        gy + gh - (v / maxVal) * gh * 0.9,
+      ]);
+      const smooth = smoothSplinePoints(pts, 10);
+      const sliced = slicePolylineByProgress(smooth, progress);
+
+      if (el.graphType === "area" && sliced.pts.length >= 2) {
+        const last = sliced.pts[sliced.pts.length - 1];
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(gx, gy + gh);
+        for (const [px, py] of sliced.pts) ctx.lineTo(px, py);
+        ctx.lineTo(last[0], gy + gh);
+        ctx.closePath();
+        ctx.clip();
+        drawChalkHachureFill(ctx, gx, gy, gw, gh, series.color, 0.16, seed + sIdx * 23, false, 14);
+        ctx.restore();
+      }
+
+      const chalkLine = buildChalkPath(sliced.pts, seed + sIdx * 31, 0.7, 20);
+      strokeChalkPolyline(ctx, chalkLine, series.color, 3.6, 0.96, seed + sIdx * 31);
+
+      // Legend pill at top-right
+      if (series.name) {
+        ctx.save();
+        ctx.globalAlpha = progress;
+        ctx.font = getFontCss("mono", 16, true);
+        const lx = el.x + el.width - 28 - sIdx * 170;
+        ctx.fillStyle = series.color;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(`● ${series.name}`, lx, el.y + 22);
+        ctx.restore();
+      }
+    });
+  }
+
+  // X Labels
+  if (el.graphLabels && el.graphLabels.length > 0) {
+    ctx.save();
+    ctx.globalAlpha = progress;
+    ctx.fillStyle = "#98a8a0";
+    ctx.font = getFontCss("mono", 16, false);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const n = el.graphLabels.length;
+    el.graphLabels.forEach((lbl, i) => {
+      const lx =
+        el.graphType === "bars"
+          ? gx + (gw * (i + 0.5)) / n
+          : gx + (gw * i) / Math.max(1, n - 1);
+      ctx.fillText(lbl, lx, gy + gh + 14);
+    });
+    ctx.restore();
+  }
 }
 
 function drawElement(
@@ -428,77 +689,137 @@ function drawElement(
   if (baseAlpha <= 0.005 || progress <= 0.001) return;
 
   const seed = el.seed ?? hashId(el.id);
-  const strokeColor = el.stroke ?? "#f1f5f9";
-  const sw = el.strokeWidth ?? 2.8;
+  const strokeColor = el.stroke ?? "#f4f7f5";
+  const sw = el.strokeWidth ?? 3;
 
   if (el.type === "frame") {
     if (opts.cleanMode) return;
+    const isActive = el.id === opts.activeFrameId;
     ctx.save();
-    ctx.strokeStyle = el.stroke ?? "#2c394e";
-    ctx.lineWidth = 2 / Math.max(0.25, opts.camera.zoom);
-    ctx.setLineDash([10 / opts.camera.zoom, 7 / opts.camera.zoom]);
+    ctx.strokeStyle = isActive
+      ? "rgba(74, 222, 128, 0.35)"
+      : el.stroke ?? "#1f2e26";
+    ctx.lineWidth = (isActive ? 2.2 : 1.5) / Math.max(0.18, opts.camera.zoom);
+    ctx.setLineDash([10 / opts.camera.zoom, 8 / opts.camera.zoom]);
     ctx.strokeRect(el.x, el.y, el.width, el.height);
     ctx.setLineDash([]);
 
     if (el.name) {
-      const labelSize = Math.max(12, 13 / Math.max(0.3, opts.camera.zoom));
-      ctx.font = getFontCss("mono", labelSize, false);
-      ctx.fillStyle = "#64748b";
+      const labelSize = Math.max(13, 14 / Math.max(0.24, opts.camera.zoom));
+      ctx.font = getFontCss("mono", labelSize, isActive);
+      ctx.fillStyle = isActive ? "#4ade80" : "#5f7067";
       ctx.textAlign = "left";
       ctx.textBaseline = "bottom";
-      ctx.fillText(el.name, el.x, el.y - 8 / opts.camera.zoom);
+      ctx.fillText(el.name, el.x, el.y - 10 / opts.camera.zoom);
     }
     ctx.restore();
     return;
   }
 
-  if (el.type === "rect") {
-    const r = el.radius ?? 16;
-    const outlinePts = roundedRectPoints(el.x, el.y, el.width, el.height, r);
+  if (el.type === "graph") {
+    drawGraph(ctx, el, progress, seed);
+    return;
+  }
 
-    // Subtle dark fill blooms in smoothly as outline completes
-    if (el.fill && el.fill !== "transparent") {
-      const fillAlpha = baseAlpha * Math.min(1, progress * 1.15);
+  if (el.type === "rect") {
+    const r = el.radius ?? 14;
+    const fillStyle = el.fillStyle ?? (el.fill ? "hachure" : "none");
+
+    if (fillStyle !== "none") {
       ctx.save();
-      ctx.globalAlpha = fillAlpha;
-      ctx.fillStyle = el.fill;
+      ctx.globalAlpha = baseAlpha * Math.min(1, progress * 1.15);
       ctx.beginPath();
       ctx.roundRect(el.x, el.y, el.width, el.height, r);
-      ctx.fill();
+      if (fillStyle === "solid") {
+        ctx.fillStyle = el.fill ?? "rgba(18, 28, 22, 0.88)";
+        ctx.fill();
+      } else {
+        ctx.fillStyle = "#080c0a";
+        ctx.fill();
+        ctx.clip();
+        drawChalkHachureFill(
+          ctx,
+          el.x,
+          el.y,
+          el.width,
+          el.height,
+          strokeColor,
+          0.16,
+          seed,
+          fillStyle === "cross-hatch",
+          14
+        );
+      }
       ctx.restore();
     }
 
-    const chalkPts = buildChalkPath(outlinePts, seed, 0.85, 24);
+    const outlinePts = roundedRectPoints(el.x, el.y, el.width, el.height, r);
+    const chalkPts = buildChalkPath(outlinePts, seed, 1.2, 26);
     const sliced = slicePolylineByProgress(chalkPts, progress);
-    strokeChalkPolyline(ctx, sliced.pts, strokeColor, sw, baseAlpha, seed, el.dashed);
+    strokeChalkPolyline(
+      ctx,
+      sliced.pts,
+      strokeColor,
+      sw,
+      baseAlpha,
+      seed,
+      el.dashed
+    );
+
+    // Optional visual metaphor chalk icon inside left side of card!
+    const hasIcon = Boolean(el.icon);
+    const iconSize = Math.min(62, el.height * 0.48, el.width * 0.22);
+    const iconPad = hasIcon ? iconSize + 28 : 0;
+
+    if (el.icon && progress > 0.2) {
+      const iconX = el.label
+        ? el.x + 30 + iconSize / 2
+        : el.x + el.width / 2;
+      const iconY = el.y + el.height / 2;
+      drawChalkIcon(
+        ctx,
+        el.icon,
+        iconX,
+        iconY,
+        iconSize,
+        el.iconColor ?? strokeColor,
+        baseAlpha * progress
+      );
+    }
 
     if (el.label) {
       ctx.save();
-      ctx.globalAlpha = baseAlpha * Math.min(1, progress * 1.3);
-      ctx.fillStyle = el.textColor ?? "#f2f5f9";
+      ctx.globalAlpha = baseAlpha * Math.min(1, progress * 1.25);
+      ctx.fillStyle = el.textColor ?? "#f4f7f5";
       const fSize = el.fontSize ?? 32;
       ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? true);
-      const pad = Math.min(28, el.width * 0.08);
+      const padX = Math.min(28, el.width * 0.08);
+      const textX = el.x + padX + (hasIcon ? iconPad * 0.92 : 0);
+      const textW = Math.max(40, el.width - padX * 2 - (hasIcon ? iconPad * 0.92 : 0));
+      const textY = el.sublabel
+        ? el.y + Math.max(18, el.height * 0.22)
+        : el.y + el.height * 0.5 - fSize * 0.62;
       drawWrappedText(
         ctx,
         el.label,
-        el.x + pad,
-        el.y + (el.sublabel ? el.height * 0.24 : el.height * 0.5 - fSize * 0.62),
-        el.width - pad * 2,
+        textX,
+        textY,
+        textW,
         fSize,
-        el.align ?? "center"
+        el.align ?? (hasIcon ? "left" : "center")
       );
       if (el.sublabel) {
-        ctx.fillStyle = "#98a6b8";
-        ctx.font = getFontCss("sans", Math.round(fSize * 0.62), false);
+        ctx.fillStyle = "#98a8a0";
+        const subSize = Math.max(16, Math.round(fSize * 0.6));
+        ctx.font = getFontCss("sans", subSize, false);
         drawWrappedText(
           ctx,
           el.sublabel,
-          el.x + pad,
-          el.y + el.height * 0.56,
-          el.width - pad * 2,
-          Math.round(fSize * 0.62),
-          el.align ?? "center"
+          textX,
+          textY + fSize * 1.32,
+          textW,
+          subSize,
+          el.align ?? (hasIcon ? "left" : "center")
         );
       }
       ctx.restore();
@@ -511,34 +832,60 @@ function drawElement(
     const cy = el.y + el.height / 2;
     const rx = el.width / 2;
     const ry = el.height / 2;
+    const fillStyle = el.fillStyle ?? (el.fill ? "hachure" : "none");
 
-    if (el.fill && el.fill !== "transparent") {
+    if (fillStyle !== "none") {
       ctx.save();
       ctx.globalAlpha = baseAlpha * progress;
-      ctx.fillStyle = el.fill;
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
+      if (fillStyle === "solid") {
+        ctx.fillStyle = el.fill ?? "rgba(18, 28, 22, 0.85)";
+        ctx.fill();
+      } else {
+        ctx.fillStyle = "#080c0a";
+        ctx.fill();
+        ctx.clip();
+        drawChalkHachureFill(ctx, el.x, el.y, el.width, el.height, strokeColor, 0.16, seed, fillStyle === "cross-hatch", 14);
+      }
       ctx.restore();
     }
 
     const rawPts: Array<[number, number]> = [];
-    const steps = 40;
-    for (let i = 0; i <= steps; i++) {
-      const a = -Math.PI / 2 + (Math.PI * 2 * i) / steps;
+    for (let i = 0; i <= 40; i++) {
+      const a = -Math.PI / 2 + (Math.PI * 2 * i) / 40;
       rawPts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
     }
-    const chalkPts = buildChalkPath(rawPts, seed, 0.9, 16);
-    const sliced = slicePolylineByProgress(chalkPts, progress);
-    strokeChalkPolyline(ctx, sliced.pts, strokeColor, sw, baseAlpha, seed, el.dashed);
+    const chalkPts = buildChalkPath(rawPts, seed, 1.3, 18);
+    strokeChalkPolyline(
+      ctx,
+      slicePolylineByProgress(chalkPts, progress).pts,
+      strokeColor,
+      sw,
+      baseAlpha,
+      seed,
+      el.dashed
+    );
+
+    if (el.icon && progress > 0.2) {
+      drawChalkIcon(ctx, el.icon, cx, el.label ? cy - 22 : cy, Math.min(54, el.width * 0.42), el.iconColor ?? strokeColor, baseAlpha * progress);
+    }
 
     if (el.label) {
       ctx.save();
       ctx.globalAlpha = baseAlpha * progress;
-      ctx.fillStyle = el.textColor ?? "#f2f5f9";
+      ctx.fillStyle = el.textColor ?? "#f4f7f5";
       const fSize = el.fontSize ?? 28;
       ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? true);
-      drawWrappedText(ctx, el.label, el.x + 12, cy - fSize * 0.62, el.width - 24, fSize, "center");
+      drawWrappedText(
+        ctx,
+        el.label,
+        el.x + 16,
+        el.icon ? cy + 16 : cy - fSize * 0.62,
+        el.width - 32,
+        fSize,
+        "center"
+      );
       ctx.restore();
     }
     return;
@@ -554,37 +901,53 @@ function drawElement(
       [el.x, cy],
       [cx, el.y],
     ];
-    if (el.fill && el.fill !== "transparent") {
-      ctx.save();
-      ctx.globalAlpha = baseAlpha * progress;
-      ctx.fillStyle = el.fill;
-      ctx.beginPath();
-      tracePolyline(ctx, poly);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-    const chalkPts = buildChalkPath(poly, seed, 0.9, 20);
-    const sliced = slicePolylineByProgress(chalkPts, progress);
-    strokeChalkPolyline(ctx, sliced.pts, strokeColor, sw, baseAlpha, seed, el.dashed);
+    ctx.save();
+    ctx.globalAlpha = baseAlpha * progress;
+    ctx.beginPath();
+    tracePolyline(ctx, poly);
+    ctx.closePath();
+    ctx.fillStyle = "#080c0a";
+    ctx.fill();
+    ctx.clip();
+    drawChalkHachureFill(ctx, el.x, el.y, el.width, el.height, strokeColor, 0.16, seed, false, 14);
+    ctx.restore();
+
+    const chalkPts = buildChalkPath(poly, seed, 1.2, 22);
+    strokeChalkPolyline(
+      ctx,
+      slicePolylineByProgress(chalkPts, progress).pts,
+      strokeColor,
+      sw,
+      baseAlpha,
+      seed,
+      el.dashed
+    );
 
     if (el.label) {
       ctx.save();
       ctx.globalAlpha = baseAlpha * progress;
-      ctx.fillStyle = el.textColor ?? "#f2f5f9";
+      ctx.fillStyle = el.textColor ?? "#f4f7f5";
       const fSize = el.fontSize ?? 24;
       ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, true);
-      drawWrappedText(ctx, el.label, el.x + el.width * 0.16, cy - fSize * 0.6, el.width * 0.68, fSize, "center");
+      drawWrappedText(
+        ctx,
+        el.label,
+        el.x + el.width * 0.16,
+        cy - fSize * 0.6,
+        el.width * 0.68,
+        fSize,
+        "center"
+      );
       ctx.restore();
     }
     return;
   }
 
   if (el.type === "badge") {
-    const r = el.height / 2;
+    const r = el.radius ?? Math.min(12, el.height / 2);
     ctx.save();
     ctx.globalAlpha = baseAlpha * progress;
-    ctx.fillStyle = el.fill ?? "#0c1118";
+    ctx.fillStyle = el.fill ?? "#0b120e";
     ctx.beginPath();
     ctx.roundRect(el.x, el.y, el.width, el.height, r);
     ctx.fill();
@@ -611,8 +974,8 @@ function drawElement(
 
     ctx.save();
     ctx.globalAlpha = baseAlpha;
-    ctx.fillStyle = el.trackFill ?? "rgba(30, 41, 59, 0.7)";
-    ctx.strokeStyle = "rgba(100, 116, 139, 0.45)";
+    ctx.fillStyle = el.trackFill ?? "rgba(20, 28, 24, 0.72)";
+    ctx.strokeStyle = "rgba(100, 120, 110, 0.35)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(el.x, el.y, el.width, el.height, r);
@@ -620,18 +983,25 @@ function drawElement(
     ctx.stroke();
 
     if (currentRatio > 0.005) {
-      ctx.fillStyle = el.fill ?? "rgba(90, 210, 255, 0.25)";
+      const bw = Math.max(12, el.width * currentRatio);
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(el.x, el.y, bw, el.height, r);
+      ctx.fillStyle = "#080d0a";
+      ctx.fill();
+      ctx.clip();
+      drawChalkHachureFill(ctx, el.x, el.y, bw, el.height, strokeColor, 0.36, seed, false, 10);
+      ctx.restore();
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = sw;
       ctx.beginPath();
-      ctx.roundRect(el.x, el.y, Math.max(12, el.width * currentRatio), el.height, r);
-      ctx.fill();
+      ctx.roundRect(el.x, el.y, bw, el.height, r);
       ctx.stroke();
     }
 
     if (el.label) {
       const fSize = el.fontSize ?? 22;
-      ctx.fillStyle = el.textColor ?? "#f2f5f9";
+      ctx.fillStyle = el.textColor ?? "#f4f7f5";
       ctx.font = getFontCss(el.fontFamily ?? "mono", fSize, true);
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
@@ -648,13 +1018,11 @@ function drawElement(
     ctx.globalAlpha = baseAlpha;
     ctx.fillStyle = el.textColor ?? strokeColor;
     ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? false);
-    if (el.glow !== false) {
+    if (el.glow) {
       ctx.shadowColor = el.textColor ?? strokeColor;
-      ctx.shadowBlur = 6;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
+      ctx.shadowBlur = 8;
     }
-    drawWrappedText(
+    const textHeight = drawWrappedText(
       ctx,
       el.text ?? "",
       el.x,
@@ -663,56 +1031,120 @@ function drawElement(
       fSize,
       el.align ?? "left"
     );
+
+    if (el.underline && progress > 0.2) {
+      ctx.shadowBlur = 0;
+      const metrics = ctx.measureText((el.text ?? "").split("\n")[0] ?? "");
+      const uw = Math.min(el.width, metrics.width + 12);
+      const uy = el.y + driftY + textHeight + 2;
+      const ulPts = buildChalkPath(
+        [
+          [el.x - 4, uy],
+          [el.x + uw, uy - 2],
+        ],
+        seed + 71,
+        1.6,
+        28
+      );
+      strokeChalkPolyline(
+        ctx,
+        slicePolylineByProgress(ulPts, progress).pts,
+        el.textColor ?? strokeColor,
+        Math.max(2.6, fSize * 0.06),
+        baseAlpha * 0.85,
+        seed + 71
+      );
+    }
     ctx.restore();
     return;
   }
 
   if (el.type === "line" || el.type === "arrow") {
-    const rawPts: Array<[number, number]> =
+    const controlPts: Array<[number, number]> =
       el.points && el.points.length >= 2
         ? el.points.map(([px, py]) => [el.x + px, el.y + py])
         : [
             [el.x, el.y],
             [el.x + el.width, el.y + el.height],
           ];
-    const chalkPts = buildChalkPath(rawPts, seed, 0.75, 18);
+    const basePts =
+      el.curved && controlPts.length >= 3
+        ? smoothSplinePoints(controlPts, 14)
+        : controlPts;
+    const chalkPts = buildChalkPath(basePts, seed, 0.9, 20);
     const sliced = slicePolylineByProgress(chalkPts, progress);
-    strokeChalkPolyline(ctx, sliced.pts, strokeColor, sw, baseAlpha, seed, el.dashed);
+    strokeChalkPolyline(
+      ctx,
+      sliced.pts,
+      strokeColor,
+      sw,
+      baseAlpha,
+      seed,
+      el.dashed
+    );
 
-    // Arrowhead
-    if (el.type === "arrow" && el.head !== "none" && progress > 0.12) {
+    if (el.type === "arrow" && el.head !== "none" && progress > 0.14) {
       const [ex, ey] = sliced.endPoint;
-      const headLen = Math.max(14, sw * 4.4);
+      const headLen = Math.max(15, sw * 4.6);
       ctx.save();
       ctx.globalAlpha = baseAlpha;
       if (el.head === "dot") {
         ctx.fillStyle = strokeColor;
         ctx.beginPath();
-        ctx.arc(ex, ey, sw * 1.8, 0, Math.PI * 2);
+        ctx.arc(ex, ey, sw * 1.9, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        const a1 = sliced.angle + Math.PI * 0.82;
-        const a2 = sliced.angle - Math.PI * 0.82;
-        const wing1: [number, number] = [ex + Math.cos(a1) * headLen, ey + Math.sin(a1) * headLen];
-        const wing2: [number, number] = [ex + Math.cos(a2) * headLen, ey + Math.sin(a2) * headLen];
-        strokeChalkPolyline(ctx, [wing1, [ex, ey], wing2], strokeColor, sw, baseAlpha, seed + 19);
+        const a1 = sliced.angle + Math.PI * 0.81;
+        const a2 = sliced.angle - Math.PI * 0.81;
+        const wing1: [number, number] = [
+          ex + Math.cos(a1) * headLen,
+          ey + Math.sin(a1) * headLen,
+        ];
+        const wing2: [number, number] = [
+          ex + Math.cos(a2) * headLen,
+          ey + Math.sin(a2) * headLen,
+        ];
+        strokeChalkPolyline(
+          ctx,
+          [wing1, [ex, ey], wing2],
+          strokeColor,
+          sw,
+          baseAlpha,
+          seed + 19
+        );
       }
       ctx.restore();
     }
 
-    // Living moving flow pulse along completed arrows
+    // Centered cutout edge label on arrows
+    if (el.edgeLabel && progress > 0.45) {
+      const [mx, my] = pointAlongPolyline(basePts, 0.5);
+      ctx.save();
+      ctx.globalAlpha = baseAlpha * Math.min(1, (progress - 0.35) * 1.6);
+      ctx.font = getFontCss("mono", 18, true);
+      const tw = ctx.measureText(el.edgeLabel).width + 20;
+      ctx.fillStyle = "#050806";
+      ctx.fillRect(mx - tw / 2, my - 14, tw, 28);
+      ctx.fillStyle = strokeColor;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(el.edgeLabel, mx, my);
+      ctx.restore();
+    }
+
+    // Subtle living signal pulse moving along completed arrows
     if (el.type === "arrow" && el.animated !== false && progress > 0.96) {
-      const cycle = (opts.nowMs / 1600 + (seed % 100) / 100) % 1;
-      const [px, py] = pointAlongPolyline(rawPts, cycle);
-      const glow = ctx.createRadialGradient(px, py, 1, px, py, sw * 4.5);
+      const cycle = (opts.nowMs / 1700 + (seed % 100) / 100) % 1;
+      const [px, py] = pointAlongPolyline(basePts, cycle);
+      const glow = ctx.createRadialGradient(px, py, 1, px, py, sw * 4.2);
       glow.addColorStop(0, "#ffffff");
-      glow.addColorStop(0.35, strokeColor);
+      glow.addColorStop(0.38, strokeColor);
       glow.addColorStop(1, "rgba(0,0,0,0)");
       ctx.save();
-      ctx.globalAlpha = 0.9 * baseAlpha;
+      ctx.globalAlpha = 0.85 * baseAlpha;
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(px, py, sw * 4.5, 0, Math.PI * 2);
+      ctx.arc(px, py, sw * 4.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -737,6 +1169,35 @@ function drawElement(
   }
 }
 
+export function getElementBounds(el: DrawlelElement): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  if ((el.type === "stroke" || el.type === "arrow" || el.type === "line") && el.points?.length) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [px, py] of el.points) {
+      minX = Math.min(minX, el.x + px);
+      minY = Math.min(minY, el.y + py);
+      maxX = Math.max(maxX, el.x + px);
+      maxY = Math.max(maxY, el.y + py);
+    }
+    return {
+      x: minX,
+      y: minY,
+      width: Math.max(18, maxX - minX),
+      height: Math.max(18, maxY - minY),
+    };
+  }
+  return {
+    x: el.x,
+    y: el.y,
+    width: Math.max(24, el.width),
+    height: Math.max(24, el.height),
+  };
+}
+
 export function renderDrawlelScene(
   ctx: CanvasRenderingContext2D,
   board: DrawlelBoardFile,
@@ -744,39 +1205,18 @@ export function renderDrawlelScene(
 ) {
   const { viewportW, viewportH, camera } = opts;
 
-  // 1. Matte obsidian chalkboard base + procedural grain tooth
+  // 1. Deep velvety dark blackboard (#050806) with subtle dry tooth
   ctx.save();
-  if (opts.grainPattern) {
-    ctx.fillStyle = opts.grainPattern;
-  } else {
-    ctx.fillStyle = board.background || "#0c1118";
-  }
-  ctx.fillRect(0, 0, viewportW, viewportH);
-
-  // Subtle top-center studio softbox vignette for depth
-  const vig = ctx.createRadialGradient(
-    viewportW * 0.5,
-    viewportH * 0.42,
-    Math.min(viewportW, viewportH) * 0.12,
-    viewportW * 0.5,
-    viewportH * 0.5,
-    Math.max(viewportW, viewportH) * 0.78
-  );
-  vig.addColorStop(0, "rgba(90, 140, 195, 0.045)");
-  vig.addColorStop(0.65, "rgba(0, 0, 0, 0)");
-  vig.addColorStop(1, "rgba(0, 0, 0, 0.42)");
-  ctx.fillStyle = vig;
+  ctx.fillStyle = opts.grainPattern || board.background || "#050806";
   ctx.fillRect(0, 0, viewportW, viewportH);
   ctx.restore();
 
-  // 2. Transform into world coordinates
+  // 2. Transform into infinite world coordinates
   ctx.save();
   ctx.scale(camera.zoom, camera.zoom);
   ctx.translate(camera.scrollX, camera.scrollY);
 
   const liveElements = board.elements.filter((el) => !el.isDeleted);
-
-  // Separate frames so they always render beneath content
   const frames = liveElements.filter((el) => el.type === "frame");
   const others = liveElements.filter((el) => el.type !== "frame");
 
@@ -784,7 +1224,6 @@ export function renderDrawlelScene(
     drawElement(ctx, frameEl, 1, opts);
   }
 
-  // Build draw-on order per active frame
   const activeChildren = others
     .filter((el) => el.frameId === opts.activeFrameId)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -804,26 +1243,65 @@ export function renderDrawlelScene(
     drawElement(ctx, el, progress, opts);
   }
 
-  // Selection highlight box (never shown in OBS clean mode)
-  if (!opts.cleanMode && opts.selectedId) {
-    const sel = liveElements.find((el) => el.id === opts.selectedId);
-    if (sel) {
+  // Selection bounding boxes + resize handles (never shown in clean OBS mode)
+  if (!opts.cleanMode && opts.selectedIds.size > 0) {
+    const selected = liveElements.filter((el) => opts.selectedIds.has(el.id));
+    const z = Math.max(0.22, camera.zoom);
+    const pad = 8;
+
+    for (const sel of selected) {
+      const b = getElementBounds(sel);
       ctx.save();
-      ctx.strokeStyle = "#5ad2ff";
-      ctx.lineWidth = 2 / Math.max(0.25, camera.zoom);
-      ctx.setLineDash([6 / camera.zoom, 4 / camera.zoom]);
-      const pad = 8;
-      ctx.strokeRect(
-        sel.x - pad,
-        sel.y - pad,
-        sel.width + pad * 2,
-        sel.height + pad * 2
-      );
+      ctx.strokeStyle = "#4ade80";
+      ctx.lineWidth = 1.8 / z;
+      ctx.setLineDash([6 / z, 4 / z]);
+      ctx.strokeRect(b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2);
+      ctx.setLineDash([]);
+
+      // Show crisp corner resize handles when a single resizable shape is selected
+      if (
+        selected.length === 1 &&
+        (sel.type === "rect" ||
+          sel.type === "ellipse" ||
+          sel.type === "diamond" ||
+          sel.type === "badge" ||
+          sel.type === "bar" ||
+          sel.type === "graph")
+      ) {
+        const hs = 9 / z;
+        const corners = [
+          [b.x - pad, b.y - pad],
+          [b.x + b.width + pad, b.y - pad],
+          [b.x + b.width + pad, b.y + b.height + pad],
+          [b.x - pad, b.y + b.height + pad],
+        ];
+        ctx.fillStyle = "#050806";
+        ctx.strokeStyle = "#4ade80";
+        ctx.lineWidth = 2 / z;
+        for (const [hx, hy] of corners) {
+          ctx.fillRect(hx - hs / 2, hy - hs / 2, hs, hs);
+          ctx.strokeRect(hx - hs / 2, hy - hs / 2, hs, hs);
+        }
+      }
       ctx.restore();
     }
   }
 
-  // Live glowing laser pointer comet trail (in world space)
+  // Marquee multi-select box
+  if (!opts.cleanMode && opts.marquee) {
+    const m = opts.marquee;
+    const z = Math.max(0.22, camera.zoom);
+    ctx.save();
+    ctx.fillStyle = "rgba(74, 222, 128, 0.10)";
+    ctx.strokeStyle = "#4ade80";
+    ctx.lineWidth = 1.6 / z;
+    ctx.setLineDash([6 / z, 4 / z]);
+    ctx.fillRect(m.x, m.y, m.width, m.height);
+    ctx.strokeRect(m.x, m.y, m.width, m.height);
+    ctx.restore();
+  }
+
+  // Glowing laser pointer comet trail
   if (opts.laserTrail.length >= 2) {
     const cutoff = opts.nowMs - 850;
     const recent = opts.laserTrail.filter((p) => p.time >= cutoff);
@@ -834,8 +1312,8 @@ export function renderDrawlelScene(
       ctx.save();
       ctx.lineCap = "round";
       ctx.globalAlpha = life * 0.45;
-      ctx.strokeStyle = "#fb7185";
-      ctx.lineWidth = (14 * life) / Math.max(0.35, camera.zoom);
+      ctx.strokeStyle = "#fb6f7c";
+      ctx.lineWidth = (13 * life) / Math.max(0.35, camera.zoom);
       ctx.beginPath();
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p1.x, p1.y);
@@ -843,7 +1321,7 @@ export function renderDrawlelScene(
 
       ctx.globalAlpha = life * 0.95;
       ctx.strokeStyle = "#fff1f2";
-      ctx.lineWidth = (4 * life) / Math.max(0.35, camera.zoom);
+      ctx.lineWidth = (3.5 * life) / Math.max(0.35, camera.zoom);
       ctx.beginPath();
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p1.x, p1.y);
@@ -852,13 +1330,13 @@ export function renderDrawlelScene(
     }
     const tip = recent[recent.length - 1];
     if (tip) {
-      const r = 12 / Math.max(0.35, camera.zoom);
-      const tipGlow = ctx.createRadialGradient(tip.x, tip.y, 0.5, tip.x, tip.y, r * 2.2);
-      tipGlow.addColorStop(0, "#ffffff");
-      tipGlow.addColorStop(0.28, "#fb7185");
-      tipGlow.addColorStop(1, "rgba(251, 113, 133, 0)");
+      const r = 11 / Math.max(0.35, camera.zoom);
+      const glow = ctx.createRadialGradient(tip.x, tip.y, 0.5, tip.x, tip.y, r * 2.2);
+      glow.addColorStop(0, "#ffffff");
+      glow.addColorStop(0.28, "#fb6f7c");
+      glow.addColorStop(1, "rgba(251, 111, 124, 0)");
       ctx.save();
-      ctx.fillStyle = tipGlow;
+      ctx.fillStyle = glow;
       ctx.beginPath();
       ctx.arc(tip.x, tip.y, r * 2.2, 0, Math.PI * 2);
       ctx.fill();
@@ -868,7 +1346,7 @@ export function renderDrawlelScene(
 
   ctx.restore();
 
-  // 3. Ambient floating chalk dust motes (screen-space, ultra-subtle)
+  // 3. Subtle drifting chalk dust motes (very delicate on pure dark slate)
   if (opts.showDust) {
     const t = opts.nowMs / 1000;
     ctx.save();
@@ -877,7 +1355,7 @@ export function renderDrawlelScene(
       const my = ((m.y + m.vy * t + 10) % 1) * viewportH;
       const twinkle = 0.65 + 0.35 * Math.sin(t * 1.4 + m.phase);
       ctx.globalAlpha = m.alpha * twinkle;
-      ctx.fillStyle = "#e2ecf8";
+      ctx.fillStyle = "#e6f2eb";
       ctx.beginPath();
       ctx.arc(mx, my, m.size, 0, Math.PI * 2);
       ctx.fill();
