@@ -1383,15 +1383,34 @@ function drawElement(
       ctx.fillStyle = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
       const fSize = el.fontSize ?? 28;
       ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? true);
-      drawWrappedText(
+      const labelY = el.icon
+        ? cy + 16
+        : el.sublabel
+          ? cy - fSize * 0.88
+          : cy - fSize * 0.62;
+      const labelH = drawWrappedText(
         ctx,
         el.label,
         el.x + 16,
-        el.icon ? cy + 16 : cy - fSize * 0.62,
+        labelY,
         el.width - 32,
         fSize,
         "center"
       );
+      if (el.sublabel) {
+        const subSize = Math.max(16, Math.round(fSize * 0.48));
+        ctx.fillStyle = isLight ? "#57534e" : "#98a8a0";
+        ctx.font = getFontCss("sans", subSize, true);
+        drawWrappedText(
+          ctx,
+          el.sublabel,
+          el.x + 24,
+          labelY + labelH + 6,
+          el.width - 48,
+          subSize,
+          "center"
+        );
+      }
       ctx.restore();
     }
     return;
@@ -1412,7 +1431,7 @@ function drawElement(
     ctx.beginPath();
     tracePolyline(ctx, poly);
     ctx.closePath();
-    ctx.fillStyle = "#080c0a";
+    ctx.fillStyle = isLight ? "#ffffff" : "#080c0a";
     ctx.fill();
     ctx.clip();
     drawChalkHachureFill(ctx, el.x, el.y, el.width, el.height, strokeColor, 0.16, seed, false, 14);
@@ -1429,21 +1448,52 @@ function drawElement(
       el.dashed
     );
 
+    if (el.icon && progress > 0.2) {
+      drawChalkIcon(
+        ctx,
+        el.icon,
+        cx,
+        el.label ? cy - 42 : cy,
+        Math.min(48, el.width * 0.18, el.height * 0.22),
+        el.iconColor ?? strokeColor,
+        baseAlpha * progress
+      );
+    }
+
     if (el.label) {
       ctx.save();
       ctx.globalAlpha = baseAlpha * progress;
       ctx.fillStyle = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
       const fSize = el.fontSize ?? 24;
       ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, true);
-      drawWrappedText(
+      const labelY = el.icon
+        ? cy + 4
+        : el.sublabel
+          ? cy - fSize * 0.85
+          : cy - fSize * 0.6;
+      const labelH = drawWrappedText(
         ctx,
         el.label,
         el.x + el.width * 0.16,
-        cy - fSize * 0.6,
+        labelY,
         el.width * 0.68,
         fSize,
         "center"
       );
+      if (el.sublabel) {
+        const subSize = Math.max(15, Math.round(fSize * 0.62));
+        ctx.fillStyle = isLight ? "#57534e" : "#98a8a0";
+        ctx.font = getFontCss("sans", subSize, true);
+        drawWrappedText(
+          ctx,
+          el.sublabel,
+          el.x + el.width * 0.18,
+          labelY + labelH + 6,
+          el.width * 0.64,
+          subSize,
+          "center"
+        );
+      }
       ctx.restore();
     }
     return;
