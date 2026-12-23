@@ -134,3 +134,33 @@ Use two `hachure` cards (`width: 820, height: 560`) containing stacked `type: "b
 
 ### D. 3-Pillar Guardrails / Levers
 Three equal cards (`x = 96, 690, 1284`, `width: 540, height: 478`) with distinct icons (`lock`, `shield`, `gauge`), crisp stat pill badges centered near the bottom of each card, and one wide takeaway card at `y = y0 + 848`.
+
+### E. Side-by-Side Decision / Audience Split (`Choose A vs Choose B`)
+Two tall `hachure` cards (`x = 96` and `x = 1004`, `width: 820, height: 520`) framed with contrasting strokes (Royal Cobalt `#5b8cff` vs Mint `#4ade80`), a center `VS` or arrow badge at `(916, y0 + 490)`, and one wide bottom CTA or viewer-question strip at `y = y0 + 840`.
+
+### F. Grouped Metric Bar Chart with Peak Highlight
+```json
+{
+  "id": "frame-03-bars",
+  "type": "graph",
+  "frameId": "frame-03",
+  "x": 96,
+  "y": 3800,
+  "width": 1180,
+  "height": 540,
+  "stroke": "#4ade80",
+  "graphType": "bars",
+  "label": "First-Pass Quality Score (%)",
+  "yUnit": "%",
+  "showValues": true,
+  "highlightIndex": 2,
+  "annotation": "Peak result",
+  "graphLabels": ["Baseline", "Fast Pass", "Reviewed"],
+  "graphSeries": [
+    { "name": "Score", "color": "#4ade80", "values": [44, 68, 94] }
+  ],
+  "loopAnimation": true,
+  "animDurationMs": 1200,
+  "order": 5
+}
+```

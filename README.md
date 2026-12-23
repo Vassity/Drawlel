@@ -37,7 +37,7 @@
 - **Built for Video & Live Improv** — vertical `1920×1080` scene stack (`680px` breathing room between frames for mouse edits), smooth arrow-key camera lock & zoom, zero-chrome OBS Clean Mode (**`P`**), customizable **Cursor Trail Studio**, per-element **Play / Loop** animations, and one-click **1080p PNG export**.
 - **Hidden Presenter Notes Window** — separate `/presenter/<slug>` popup synced via `BroadcastChannel` + `localStorage` showing only your active scene's opening hook, concise bullet cues, must-hit numbers, timer, and next-scene teaser.
 - **Live MCP Agent Drawing** — connect any Model Context Protocol agent to `drawlel-mcp` and watch chalk diagrams, graphs, and notes draw themselves live into your open browser over Server-Sent Events (`/api/events`).
-- **Local-First & Private** — binds strictly to `127.0.0.1`. No accounts, no cloud database, no telemetry. Every board lives as plain git-friendly JSON under `videos/<slug>/`.
+- **Local-First & Private** — binds strictly to `127.0.0.1`. No accounts, no cloud database, no telemetry. Every board lives as plain git-friendly JSON under `videos/<slug>/` (or an external directory via `DRAWLEL_VIDEOS_DIR`).
 
 ---
 
@@ -120,6 +120,12 @@ npm run start
 ```
 
 Open **`http://127.0.0.1:3777`**. Both showcase boards are ready immediately.
+
+To store private boards outside this git checkout, set `DRAWLEL_VIDEOS_DIR` (honored by the web server, `mcp/server.mjs`, and `npm run validate-video`):
+
+```bash
+DRAWLEL_VIDEOS_DIR=/path/to/private-boards npm run start
+```
 
 ### One-Click Desktop Launcher (Linux)
 

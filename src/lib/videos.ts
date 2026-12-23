@@ -33,7 +33,11 @@ export class VideoError extends Error {
 }
 
 export function getVideosRoot(customRoot?: string): string {
-  return customRoot ?? path.join(process.cwd(), "videos");
+  if (customRoot) return customRoot;
+  const envRoot = process.env.DRAWLEL_VIDEOS_DIR?.trim();
+  return envRoot
+    ? path.resolve(/*turbopackIgnore: true*/ envRoot)
+    : path.join(process.cwd(), "videos");
 }
 
 export function resolveVideoDir(slug: string, rootDir?: string): string {

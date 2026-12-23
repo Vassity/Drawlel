@@ -16,6 +16,7 @@ import {
 } from "../src/lib/validation.ts";
 import {
   createStarterVideo,
+  getVideosRoot,
   listVideos,
   loadVideo,
   saveBoard,
@@ -139,4 +140,18 @@ test("sample-llm-inference passes full validation with zero errors and warnings"
   assert.equal(sample.validation.warnings.length, 0);
   assert.equal(sample.manifest.scenes.length, 5);
   assert.equal(sample.board.format, "drawlel-board");
+});
+
+test("getVideosRoot respects DRAWLEL_VIDEOS_DIR when no custom root is provided", () => {
+  const prev = process.env.DRAWLEL_VIDEOS_DIR;
+  try {
+    delete process.env.DRAWLEL_VIDEOS_DIR;
+    assert.equal(getVideosRoot(), path.join(process.cwd(), "videos"));
+    process.env.DRAWLEL_VIDEOS_DIR = "./custom-boards";
+    assert.equal(getVideosRoot(), path.resolve("./custom-boards"));
+    assert.equal(getVideosRoot("/explicit/root"), "/explicit/root");
+  } finally {
+    if (prev === undefined) delete process.env.DRAWLEL_VIDEOS_DIR;
+    else process.env.DRAWLEL_VIDEOS_DIR = prev;
+  }
 });

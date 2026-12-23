@@ -124,7 +124,9 @@ function validate(manifest, board) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const videosRoot = path.join(process.cwd(), "videos");
+  const videosRoot = process.env.DRAWLEL_VIDEOS_DIR?.trim()
+    ? path.resolve(process.env.DRAWLEL_VIDEOS_DIR.trim())
+    : path.join(process.cwd(), "videos");
   let slugs = args;
 
   if (slugs.length === 0) {
