@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "slug": "sample-llm-inference",
+  "title": "How LLM Inference Actually Works",
+  "subtitle": "Prefill vs. Decode, the GPU memory wall, KV Cache trade-offs, and the 3 real speed levers.",
+  "aspectRatio": "16:9",
+  "canvasBackground": "#0d1117",
+  "frameWidth": 1920,
+  "frameHeight": 1080,
+  "createdAt": "2026-12-23T18:58:19.249Z",
+  "updatedAt": "2026-12-23T18:58:19.249Z",
+  "scenes": [
+    {
+      "id": "scene-01-two-phases",
+      "frameId": "frame-01",
+      "title": "Two Phases, One Prompt",
+      "durationSec": 45,
+      "hookLine": "When you hit Enter in ChatGPT, the GPU doesn't just run one loop — it runs two completely opposite workloads.",
+      "talkingPoints": [
+        "Split prompt processing (Prefill) from token generation (Decode)",
+        "Prefill controls time-to-first-token; Decode controls streaming speed",
+        "Set up the twist: one hits compute, the other hits memory"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Phases",
+          "value": "2"
+        },
+        {
+          "label": "Decode output",
+          "value": "1 tok/loop"
+        }
+      ],
+      "visualCue": "Laser trace split arrows from Prompt to Prefill vs Decode"
+    },
+    {
+      "id": "scene-02-prefill",
+      "frameId": "frame-02",
+      "title": "Prefill: Parallel Attention",
+      "durationSec": 60,
+      "hookLine": "First comes Prefill — where your GPU finally gets to act like the supercomputer you paid for.",
+      "talkingPoints": [
+        "All prompt tokens enter together as one matrix-matrix multiply",
+        "Weights load once and get reused across every token",
+        "Point right: Prefill builds the KV Cache so Decode doesn't redo this"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Tensor util",
+          "value": "~92%"
+        },
+        {
+          "label": "Weight loads",
+          "value": "1×"
+        }
+      ],
+      "visualCue": "Circle the KV Cache side-effect box with live pen (D)"
+    },
+    {
+      "id": "scene-03-memory-wall",
+      "frameId": "frame-03",
+      "title": "Decode: The Memory Wall",
+      "durationSec": 75,
+      "hookLine": "The instant the model prints word one, everything flips — and your fastest GPU sits around waiting.",
+      "talkingPoints": [
+        "70B model in FP16 weighs ~140 GB — streamed from HBM every single token",
+        "Divide 140 GB by 3.35 TB/s and physics caps you at ~42 ms per token",
+        "Highlight the bottom formula: bandwidth divided by model bytes"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "70B FP16 size",
+          "value": "~140 GB"
+        },
+        {
+          "label": "H100 BW",
+          "value": "3.35 TB/s"
+        },
+        {
+          "label": "Single-user cap",
+          "value": "~24 tok/s"
+        }
+      ],
+      "visualCue": "Laser sweep along the amber HBM bottleneck pipe"
+    },
+    {
+      "id": "scene-04-kv-cache",
+      "frameId": "frame-04",
+      "title": "The KV Cache Trade-off",
+      "durationSec": 60,
+      "hookLine": "The KV Cache is the smartest trade in modern AI — trading cheap memory capacity to kill quadratic math.",
+      "talkingPoints": [
+        "Left side: without caching, every new word re-processes the entire chat",
+        "Right side: pin previous Keys & Values in VRAM, compute only the new slice",
+        "The catch: long context windows blow up VRAM and limit batch size"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Math saved",
+          "value": "O(n²) → O(n)"
+        },
+        {
+          "label": "32k ctx VRAM",
+          "value": "10–40 GB"
+        }
+      ],
+      "visualCue": "Contrast red staircase bars vs green constant bars"
+    },
+    {
+      "id": "scene-05-speed-levers",
+      "frameId": "frame-05",
+      "title": "Three Levers That Make It Fast",
+      "durationSec": 55,
+      "hookLine": "Once you see the memory wall, every headline speedup in AI suddenly clicks into place.",
+      "talkingPoints": [
+        "Quantization cuts the bytes streamed per step (FP16 → INT4)",
+        "Continuous Batching pays the HBM read cost once across dozens of users",
+        "Speculative Decoding produces 3–5 tokens for the cost of one big read"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "INT4 shrink",
+          "value": "140 → 35 GB"
+        },
+        {
+          "label": "Speedup",
+          "value": "3–4×"
+        },
+        {
+          "label": "Speculative",
+          "value": "3–5 tok/pass"
+        }
+      ],
+      "visualCue": "Underline the final mental model line in clean mode"
+    }
+  ]
+}

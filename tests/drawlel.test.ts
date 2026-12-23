@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import {
+  computeFrameCamera,
+  extractFrameRect,
+  interpolateCamera,
+  screenToWorld,
+} from "../src/lib/camera.ts";
+import {
+  isValidSlug,
+  slugifyTitle,
+  validateVideoData,
+} from "../src/lib/validation.ts";
+import {
+  createStarterVideo,
+  listVideos,
+  loadVideo,
+  saveBoard,
+  VideoError,
+} from "../src/lib/videos.ts";
+
+test("computeFrameCamera centers and fits 16:9 frame across aspect ratios", () => {
+  const frame = { x: 2280, y: 0, width: 1920, height: 1080 };
+  const cam = computeFrameCamera(frame, { width: 1920, height: 1080 }, 0);
+  assert.equal(cam.zoom, 1);
+
+  const world = screenToWorld(960, 540, cam);
+  assert.ok(Math.abs(world.x - (frame.x + 960)) < 0.001);
+  assert.ok(Math.abs(world.y - (frame.y + 540)) < 0.001);
+
+  const narrow = computeFrameCamera(frame, { width: 960, height: 1080 }, 0);
+  assert.equal(narrow.zoom, 0.5);
+
+  const tiny = computeFrameCamera(frame, { width: 0, height: 0 }, 0.05);
+  assert.ok(Number.isFinite(tiny.zoom));
+});
+
+test("interpolateCamera transitions smoothly between frames", () => {
+  const viewport = { width: 1280, height: 720 };
+  const from = computeFrameCamera({ x: 0, y: 0, width: 1920, height: 1080 }, viewport, 0.02);
+  const to = computeFrameCamera({ x: 2280, y: 0, width: 1920, height: 1080 }, viewport, 0.02);
+
+  const start = interpolateCamera(from, to, viewport, 0);
+  const mid = interpolateCamera(from, to, viewport, 0.5);
+  const end = interpolateCamera(from, to, viewport, 1);
+
+  assert.ok(Math.abs(start.scrollX - from.scrollX) < 0.001);
+  assert.ok(Math.abs(end.scrollX - to.scrollX) < 0.001);
+  assert.ok(mid.scrollX < from.scrollX && mid.scrollX > to.scrollX);
+});
+
+test("extractFrameRect finds frame element or falls back to children bounds", () => {
+  const board = {
+    format: "drawlel-board" as const,
+    version: 1 as const,
+    background: "#0c1118",
+    elements: [
+      { id: "f1", type: "frame" as const, frameId: null, x: 100, y: 50, width: 1920, height: 1080 },
+      { id: "c1", type: "rect" as const, frameId: "f2", x: 10, y: 20, width: 100, height: 50 },
+      { id: "c2", type: "rect" as const, frameId: "f2", x: 80, y: 40, width: 120, height: 90 },
+    ],
+  };
+
+  assert.deepEqual(extractFrameRect(board, "f1"), { x: 100, y: 50, width: 1920, height: 1080 });
+  assert.deepEqual(extractFrameRect(board, "f2"), { x: 10, y: 20, width: 190, height: 110 });
+  assert.equal(extractFrameRect(board, "missing"), null);
+});
+
+test("validation rejects invalid slugs and flags missing frames or overlaps", () => {
+  assert.equal(isValidSlug("sample-llm-inference"), true);
+  assert.equal(isValidSlug("../etc"), false);
+  assert.equal(slugifyTitle("How Drawlel Renders Chalk!"), "how-drawlel-renders-chalk");
+
+  const manifest = {
+    version: 1,
+    slug: "test-video",
+    title: "Test",
+    aspectRatio: "16:9",
+    scenes: [
+      { id: "s1", frameId: "f1", title: "One", hookLine: "Hi", talkingPoints: ["a"], mustHitNumbers: [] },
+      { id: "s2", frameId: "f2", title: "Two", hookLine: "Yo", talkingPoints: ["b"], mustHitNumbers: [] },
+      { id: "s3", frameId: "missing", title: "Three", hookLine: "", talkingPoints: [], mustHitNumbers: [] },
+    ],
+  };
+  const board = {
+    format: "drawlel-board",
+    version: 1,
+    background: "#0c1118",
+    elements: [
+      { id: "f1", type: "frame", frameId: null, x: 0, y: 0, width: 1920, height: 1080 },
+      { id: "f2", type: "frame", frameId: null, x: 1000, y: 0, width: 1000, height: 1000 },
+    ],
+  };
+
+  const res = validateVideoData(manifest, board);
+  assert.equal(res.valid, false);
+  assert.ok(res.errors.some((e) => e.code === "FRAME_NOT_FOUND"));
+  assert.ok(res.warnings.some((w) => w.code === "FRAME_OVERLAP"));
+  assert.ok(res.warnings.some((w) => w.code === "FRAME_NOT_16_9"));
+});
+
+test("filesystem helpers create, list, load, save, and block path traversal", async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "drawlel-test-"));
+  try {
+    await assert.rejects(() => loadVideo("../secret", tmpRoot), (err: unknown) => {
+      return err instanceof VideoError && err.status === 400;
+    });
+
+    const created = await createStarterVideo("My Chalk Explainer", "chalk-explainer", tmpRoot);
+    assert.equal(created.validation.valid, true);
+    assert.equal(created.manifest.scenes.length, 3);
+
+    const listed = await listVideos(tmpRoot);
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].slug, "chalk-explainer");
+
+    const updatedBoard = {
+      ...created.board,
+      elements: [
+        ...created.board.elements,
+        { id: "stroke-1", type: "stroke" as const, frameId: "frame-01", x: 20, y: 20, width: 40, height: 10, points: [[0, 0] as [number, number], [40, 10] as [number, number]] },
+      ],
+    };
+    await saveBoard("chalk-explainer", updatedBoard, tmpRoot);
+    const reloaded = await loadVideo("chalk-explainer", tmpRoot);
+    assert.equal(reloaded.board.elements.length, updatedBoard.elements.length);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("sample-llm-inference passes full validation with zero errors and warnings", async () => {
+  const sample = await loadVideo("sample-llm-inference");
+  assert.equal(sample.validation.valid, true);
+  assert.equal(sample.validation.errors.length, 0);
+  assert.equal(sample.validation.warnings.length, 0);
+  assert.equal(sample.manifest.scenes.length, 5);
+  assert.equal(sample.board.format, "drawlel-board");
+});

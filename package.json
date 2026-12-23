@@ -1,0 +1,37 @@
+{
+  "name": "drawlel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local open-source YouTube chalk whiteboard studio with HiDPI animated Canvas2D engine, 16:9 scene-by-scene camera mode, hidden Presenter Notes, MCP agent drawing server, and one-click desktop launcher.",
+  "license": "MIT",
+  "bin": {
+    "drawlel-mcp": "./mcp/server.mjs"
+  },
+  "scripts": {
+    "dev": "next dev -p 3777 -H 127.0.0.1",
+    "build": "next build",
+    "start": "next start -p 3777 -H 127.0.0.1",
+    "mcp": "node mcp/server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "validate-video": "node scripts/validate-video.mjs",
+    "install-launcher": "bash scripts/install-launcher.sh"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "lucide-react": "^0.511.0",
+    "next": "16.5.3",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.7",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3"
+  }
+}

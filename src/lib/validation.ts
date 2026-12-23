@@ -1,0 +1,251 @@
+import type {
+  DrawlelBoardFile,
+  FrameRect,
+  ValidationIssue,
+  ValidationResult,
+  VideoManifest,
+} from "./types.ts";
+
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
+const TARGET_RATIO = 16 / 9;
+const RATIO_TOLERANCE = 0.03;
+
+export function isValidSlug(slug: string): boolean {
+  return SLUG_RE.test(slug);
+}
+
+export function slugifyTitle(title: string): string {
+  const slug = title
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 72);
+  return slug || "untitled-video";
+}
+
+function rectsOverlap(a: FrameRect, b: FrameRect): boolean {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+export function isBoardShape(input: unknown): input is DrawlelBoardFile {
+  if (!input || typeof input !== "object") return false;
+  const obj = input as Record<string, unknown>;
+  return obj.format === "drawlel-board" && Array.isArray(obj.elements);
+}
+
+export function validateVideoData(
+  manifestInput: unknown,
+  boardInput: unknown
+): ValidationResult {
+  const errors: ValidationIssue[] = [];
+  const warnings: ValidationIssue[] = [];
+
+  if (!manifestInput || typeof manifestInput !== "object") {
+    errors.push({
+      level: "error",
+      code: "MANIFEST_INVALID",
+      message: "scenes.json must be a JSON object.",
+    });
+    return { valid: false, errors, warnings };
+  }
+
+  if (!isBoardShape(boardInput)) {
+    errors.push({
+      level: "error",
+      code: "BOARD_INVALID",
+      message:
+        'board.drawlel.json must be a Drawlel board object with format "drawlel-board" and an elements array.',
+    });
+    return { valid: false, errors, warnings };
+  }
+
+  const manifest = manifestInput as Partial<VideoManifest>;
+  const board = boardInput as DrawlelBoardFile;
+
+  if (typeof manifest.slug !== "string" || !isValidSlug(manifest.slug)) {
+    errors.push({
+      level: "error",
+      code: "SLUG_INVALID",
+      message:
+        "manifest.slug must be lowercase alphanumeric with hyphens (^[a-z0-9][a-z0-9-]*$).",
+    });
+  }
+
+  if (typeof manifest.title !== "string" || manifest.title.trim().length === 0) {
+    errors.push({
+      level: "error",
+      code: "TITLE_MISSING",
+      message: "manifest.title must be a non-empty string.",
+    });
+  }
+
+  if (!Array.isArray(manifest.scenes) || manifest.scenes.length === 0) {
+    errors.push({
+      level: "error",
+      code: "SCENES_EMPTY",
+      message: "manifest.scenes must be a non-empty array.",
+    });
+    return { valid: false, errors, warnings };
+  }
+
+  const framesById = new Map<string, FrameRect>();
+  for (const el of board.elements) {
+    if (el && el.type === "frame" && !el.isDeleted && typeof el.id === "string") {
+      framesById.set(el.id, {
+        x: Number(el.x),
+        y: Number(el.y),
+        width: Number(el.width),
+        height: Number(el.height),
+      });
+    }
+  }
+
+  const seenSceneIds = new Set<string>();
+  const seenFrameIds = new Set<string>();
+  const placedFrames: Array<{ sceneId: string; rect: FrameRect }> = [];
+
+  for (let i = 0; i < manifest.scenes.length; i++) {
+    const scene = manifest.scenes[i];
+    const label = scene?.id || `scene-${i + 1}`;
+
+    if (!scene || typeof scene !== "object") {
+      errors.push({
+        level: "error",
+        code: "SCENE_INVALID",
+        message: `Scene at index ${i} must be an object.`,
+        sceneId: label,
+      });
+      continue;
+    }
+
+    if (typeof scene.id !== "string" || scene.id.trim().length === 0) {
+      errors.push({
+        level: "error",
+        code: "SCENE_ID_MISSING",
+        message: `Scene at index ${i} is missing a non-empty id.`,
+        sceneId: label,
+      });
+    } else if (seenSceneIds.has(scene.id)) {
+      errors.push({
+        level: "error",
+        code: "SCENE_ID_DUPLICATE",
+        message: `Duplicate scene id "${scene.id}".`,
+        sceneId: scene.id,
+      });
+    } else {
+      seenSceneIds.add(scene.id);
+    }
+
+    if (typeof scene.title !== "string" || scene.title.trim().length === 0) {
+      errors.push({
+        level: "error",
+        code: "SCENE_TITLE_MISSING",
+        message: `Scene "${label}" is missing a title.`,
+        sceneId: label,
+      });
+    }
+
+    if (typeof scene.frameId !== "string" || scene.frameId.trim().length === 0) {
+      errors.push({
+        level: "error",
+        code: "FRAME_ID_MISSING",
+        message: `Scene "${label}" is missing a frameId.`,
+        sceneId: label,
+      });
+    } else {
+      if (seenFrameIds.has(scene.frameId)) {
+        warnings.push({
+          level: "warning",
+          code: "FRAME_ID_REUSED",
+          message: `Frame "${scene.frameId}" is reused by multiple scenes.`,
+          sceneId: label,
+        });
+      }
+      seenFrameIds.add(scene.frameId);
+
+      const rect = framesById.get(scene.frameId);
+      if (!rect) {
+        errors.push({
+          level: "error",
+          code: "FRAME_NOT_FOUND",
+          message: `Scene "${label}" references frame "${scene.frameId}" which does not exist in board.drawlel.json.`,
+          sceneId: label,
+        });
+      } else if (rect.width <= 0 || rect.height <= 0) {
+        errors.push({
+          level: "error",
+          code: "FRAME_INVALID_SIZE",
+          message: `Frame "${scene.frameId}" has non-positive dimensions (${rect.width}x${rect.height}).`,
+          sceneId: label,
+        });
+      } else {
+        const ratio = rect.width / rect.height;
+        if (Math.abs(ratio - TARGET_RATIO) / TARGET_RATIO > RATIO_TOLERANCE) {
+          warnings.push({
+            level: "warning",
+            code: "FRAME_NOT_16_9",
+            message: `Frame "${scene.frameId}" aspect ratio is ${ratio.toFixed(2)} (expected ~1.78 for 16:9).`,
+            sceneId: label,
+          });
+        }
+        for (const prev of placedFrames) {
+          if (rectsOverlap(prev.rect, rect)) {
+            warnings.push({
+              level: "warning",
+              code: "FRAME_OVERLAP",
+              message: `Frame for "${label}" overlaps frame for "${prev.sceneId}".`,
+              sceneId: label,
+            });
+          }
+        }
+        placedFrames.push({ sceneId: label, rect });
+      }
+    }
+
+    if (typeof scene.hookLine !== "string" || scene.hookLine.trim().length === 0) {
+      warnings.push({
+        level: "warning",
+        code: "HOOK_MISSING",
+        message: `Scene "${label}" has no opening hookLine.`,
+        sceneId: label,
+      });
+    }
+
+    if (!Array.isArray(scene.talkingPoints) || scene.talkingPoints.length === 0) {
+      warnings.push({
+        level: "warning",
+        code: "POINTS_EMPTY",
+        message: `Scene "${label}" has no talkingPoints bullets.`,
+        sceneId: label,
+      });
+    } else if (scene.talkingPoints.length > 6) {
+      warnings.push({
+        level: "warning",
+        code: "POINTS_DENSE",
+        message: `Scene "${label}" has ${scene.talkingPoints.length} talkingPoints (keep <= 5 for natural improv).`,
+        sceneId: label,
+      });
+    }
+
+    if (!Array.isArray(scene.mustHitNumbers)) {
+      warnings.push({
+        level: "warning",
+        code: "NUMBERS_INVALID",
+        message: `Scene "${label}" should define mustHitNumbers as an array.`,
+        sceneId: label,
+      });
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+  };
+}
