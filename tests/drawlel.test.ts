@@ -10,6 +10,14 @@ import {
   screenToWorld,
 } from "../src/lib/camera.ts";
 import {
+  clampInkFadeConfig,
+  computeEphemeralAlpha,
+  DEFAULT_INK_FADE_CONFIG,
+  formatSecondsCompact,
+  isEphemeralExpired,
+  shouldLoopElement,
+} from "../src/lib/effects.ts";
+import {
   isValidSlug,
   slugifyTitle,
   validateVideoData,
@@ -154,4 +162,54 @@ test("getVideosRoot respects DRAWLEL_VIDEOS_DIR when no custom root is provided"
     if (prev === undefined) delete process.env.DRAWLEL_VIDEOS_DIR;
     else process.env.DRAWLEL_VIDEOS_DIR = prev;
   }
+});
+
+test("computeEphemeralAlpha holds full opacity while drawing and fades out smoothly after holdMs", () => {
+  const drawing = { completedAtMs: null, holdMs: 3000, fadeMs: 1000 };
+  assert.equal(computeEphemeralAlpha(drawing, 99999), 1);
+  assert.equal(isEphemeralExpired(drawing, 99999), false);
+
+  const done = { completedAtMs: 1000, holdMs: 3000, fadeMs: 1000 };
+  // During hold window (1000..4000ms)
+  assert.equal(computeEphemeralAlpha(done, 1000), 1);
+  assert.equal(computeEphemeralAlpha(done, 4000), 1);
+  assert.equal(isEphemeralExpired(done, 4000), false);
+
+  // Mid fade-out (4500ms -> t=0.5 -> smooth quadratic (0.5)^2 = 0.25)
+  const mid = computeEphemeralAlpha(done, 4500);
+  assert.ok(mid > 0 && mid < 1);
+  assert.ok(Math.abs(mid - 0.25) < 0.001);
+  assert.equal(isEphemeralExpired(done, 4500), false);
+
+  // Expired at or past 5000ms
+  assert.equal(computeEphemeralAlpha(done, 5000), 0);
+  assert.equal(computeEphemeralAlpha(done, 9000), 0);
+  assert.equal(isEphemeralExpired(done, 5000), true);
+});
+
+test("clampInkFadeConfig bounds values and shouldLoopElement honors global toggle", () => {
+  const clamped = clampInkFadeConfig({
+    enabled: false,
+    holdMs: 999999,
+    fadeMs: 10,
+    strokeScale: 99,
+    applyToShapes: true,
+  });
+  assert.equal(clamped.enabled, false);
+  assert.equal(clamped.holdMs, 20000);
+  assert.equal(clamped.fadeMs, 250);
+  assert.equal(clamped.strokeScale, 2.5);
+  assert.equal(clamped.applyToShapes, true);
+
+  const fallback = clampInkFadeConfig({ holdMs: Number.NaN });
+  assert.equal(fallback.holdMs, DEFAULT_INK_FADE_CONFIG.holdMs);
+  assert.equal(fallback.enabled, DEFAULT_INK_FADE_CONFIG.enabled);
+
+  assert.equal(formatSecondsCompact(2000), "2s");
+  assert.equal(formatSecondsCompact(3500), "3.5s");
+
+  assert.equal(shouldLoopElement({ loopAnimation: true }, true), true);
+  assert.equal(shouldLoopElement({ loopAnimation: true }, false), false);
+  assert.equal(shouldLoopElement({ loopAnimation: false }, true), false);
+  assert.equal(shouldLoopElement({}, true), false);
 });

@@ -4,6 +4,11 @@ import type {
   DrawlelElement,
 } from "../lib/types";
 import { easeOutCubic } from "../lib/camera";
+import {
+  computeEphemeralAlpha,
+  shouldLoopElement,
+  type EphemeralInk,
+} from "../lib/effects";
 import { drawChalkIcon } from "./chalkIcons";
 
 export interface LaserPoint {
@@ -57,11 +62,13 @@ export interface RenderOptions {
   sceneElapsedMs: number;
   elementAnimStarts: Map<string, number>;
   animateDrawOn: boolean;
+  loopsEnabled?: boolean;
   cleanMode: boolean;
   overviewMode: boolean;
   activeFrameId: string | null;
   selectedIds: Set<string>;
   marquee: MarqueeRect | null;
+  ephemeralInk?: EphemeralInk[];
   laserTrail: LaserPoint[];
   trailConfig: TrailConfig;
   dustMotes: DustMote[];
@@ -527,8 +534,8 @@ function elementDrawProgress(
 
   const duration = Math.max(250, el.animDurationMs ?? 950);
 
-  // 1. Continuous per-element loop (works even in OBS Clean Mode!)
-  if (el.loopAnimation) {
+  // 1. Continuous per-element loop (works even in OBS Clean Mode when global loops are enabled)
+  if (shouldLoopElement(el, opts.loopsEnabled !== false)) {
     const holdMs = 1500;
     const fadeResetMs = 260;
     const cycleMs = duration + holdMs + fadeResetMs;
@@ -1680,8 +1687,13 @@ function drawElement(
       ctx.restore();
     }
 
-    // Subtle living signal pulse moving along completed arrows
-    if (el.type === "arrow" && el.animated !== false && progress > 0.96) {
+    // Subtle living signal pulse moving along completed arrows (paused when loops disabled)
+    if (
+      opts.loopsEnabled !== false &&
+      el.type === "arrow" &&
+      el.animated !== false &&
+      progress > 0.96
+    ) {
       const cycle = (opts.nowMs / 1700 + (seed % 100) / 100) % 1;
       const [px, py] = pointAlongPolyline(basePts, cycle);
       const glow = ctx.createRadialGradient(px, py, 1, px, py, sw * 4.2);
@@ -1781,10 +1793,11 @@ export function renderDrawlelScene(
 
   // Apply light-mode ink remapping non-destructively when Warm Paper theme is active
   const activeIsLight = Boolean(opts.isLight);
+  const loopsEnabled = opts.loopsEnabled !== false;
   for (const el of others) {
     let progress = 1;
     const hasCustomAnim =
-      Boolean(el.loopAnimation) || opts.elementAnimStarts.has(el.id);
+      shouldLoopElement(el, loopsEnabled) || opts.elementAnimStarts.has(el.id);
     if (
       hasCustomAnim ||
       (opts.animateDrawOn && el.frameId === opts.activeFrameId)
@@ -1817,6 +1830,28 @@ export function renderDrawlelScene(
         }
       : el;
     drawElement(ctx, renderEl, progress, opts);
+  }
+
+  // Temporary auto-fading live speaking ink (drawn crisp, fades out smoothly after holdMs)
+  if (opts.ephemeralInk && opts.ephemeralInk.length > 0) {
+    for (const item of opts.ephemeralInk) {
+      const fadeAlpha = computeEphemeralAlpha(item, opts.nowMs);
+      if (fadeAlpha <= 0.005) continue;
+      const el = item.element;
+      const renderEl: DrawlelElement = {
+        ...el,
+        opacity: (el.opacity ?? 1) * fadeAlpha,
+        stroke:
+          activeIsLight && el.stroke
+            ? adaptColorForTheme(el.stroke, true)
+            : el.stroke,
+        textColor:
+          activeIsLight && el.textColor
+            ? adaptColorForTheme(el.textColor, true)
+            : el.textColor,
+      };
+      drawElement(ctx, renderEl, 1, { ...opts, loopsEnabled: false });
+    }
   }
 
   // Selection bounding boxes + resize handles (never shown in clean OBS mode)
