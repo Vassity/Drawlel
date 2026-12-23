@@ -232,6 +232,7 @@ export function StageClient({
   const [activeTool, setActiveTool] = useState<ToolKey>("select");
   const [inkColor, setInkColor] = useState<string>(LIVE_PEN_COLOR);
   const [animateDrawOn, setAnimateDrawOn] = useState(true);
+  const [cursorTrail, setCursorTrail] = useState(true);
   const [showDust, setShowDust] = useState(initialBoard.dustMotes !== false);
   const [selectionCount, setSelectionCount] = useState(0);
   const [selectedLooping, setSelectedLooping] = useState(false);
@@ -255,12 +256,15 @@ export function StageClient({
   const cleanModeRef = useRef(cleanMode);
   const overviewModeRef = useRef(overviewMode);
   const animateDrawOnRef = useRef(animateDrawOn);
+  const cursorTrailRef = useRef(cursorTrail);
+  const camLockUntilRef = useRef(0);
   const showDustRef = useRef(showDust);
   const manifestRef = useRef(manifest);
   sceneIndexRef.current = sceneIndex;
   cleanModeRef.current = cleanMode;
   overviewModeRef.current = overviewMode;
   animateDrawOnRef.current = animateDrawOn;
+  cursorTrailRef.current = cursorTrail;
   showDustRef.current = showDust;
   manifestRef.current = manifest;
 
@@ -378,7 +382,15 @@ export function StageClient({
       if (!targetScene) return;
       const frame = extractFrameRect(boardRef.current, targetScene.frameId);
       if (!frame) return;
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        viewportRef.current = { width: rect.width, height: rect.height };
+      }
       const pad = padding ?? (cleanModeRef.current ? 0.015 : 0.045);
+      // Protect transition from trailing wheel momentum so arrow keys always lock & zoom in
+      if (durationMs > 0) {
+        camLockUntilRef.current = performance.now() + durationMs + 140;
+      }
       moveCameraToRect(frame, durationMs, pad);
     },
     [moveCameraToRect]
@@ -715,6 +727,15 @@ export function StageClient({
     const handleNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      // Ignore tiny trailing scroll/momentum events while arrow-key zoom-in transition is locking
+      if (
+        performance.now() < camLockUntilRef.current &&
+        Math.abs(e.deltaY) < 28 &&
+        Math.abs(e.deltaX) < 28
+      ) {
+        return;
+      }
+      camLockUntilRef.current = 0;
       camAnimRef.current = null;
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
@@ -877,10 +898,18 @@ export function StageClient({
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const key = e.key.toLowerCase();
-      if (e.key === "ArrowRight" || e.key === "PageDown") {
+      if (
+        e.key === "ArrowRight" ||
+        e.key === "ArrowDown" ||
+        e.key === "PageDown"
+      ) {
         e.preventDefault();
         goToScene(sceneIndexRef.current + 1);
-      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      } else if (
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowUp" ||
+        e.key === "PageUp"
+      ) {
         e.preventDefault();
         goToScene(sceneIndexRef.current - 1);
       } else if (e.key === "Home") {
@@ -1242,8 +1271,12 @@ export function StageClient({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const { sx, sy, wx, wy } = getPointerCoords(e);
 
-    if (activeTool === "laser" && !dragRef.current) {
+    // Shooting-star mouse comet trail follows smoothly whenever moving freely
+    if (!dragRef.current && (cursorTrailRef.current || activeTool === "laser")) {
       laserTrailRef.current.push({ x: wx, y: wy, time: performance.now() });
+    }
+
+    if (activeTool === "laser" && !dragRef.current) {
       return;
     }
 
@@ -1843,6 +1876,24 @@ export function StageClient({
             >
               <LayoutGrid className="h-3.5 w-3.5" />
               whole board
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setCursorTrail((v) => {
+                  if (v) laserTrailRef.current = [];
+                  return !v;
+                });
+              }}
+              title="Toggle shooting-star mouse trail"
+              className={`rounded-md p-1.5 transition ${
+                cursorTrail
+                  ? "text-rose-300 hover:bg-rose-500/15"
+                  : "text-slate-500 hover:bg-[#141e18]"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
             </button>
 
             <button
