@@ -6,6 +6,23 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const TARGET_RATIO = 16 / 9;
 const RATIO_TOLERANCE = 0.03;
 
+const DEFAULT_MAX_FRAME_WORDS = 70;
+const DEFAULT_MAX_ELEMENT_WORDS = 15;
+const DEFAULT_MAX_SUBLABEL_LINES = 2;
+
+const MINIMAL_MAX_FRAME_WORDS = 28;
+const MINIMAL_MAX_ELEMENT_WORDS = 6;
+const MINIMAL_MAX_SUBLABEL_LINES = 1;
+
+function countCanvasWords(value) {
+  const cleaned = String(value || "")
+    .replace(/[•→←↑↓—–|/·+×=<>[\](){}]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return 0;
+  return cleaned.split(" ").filter((tok) => tok.length > 0).length;
+}
+
 function rectsOverlap(a, b) {
   return (
     a.x < b.x + b.width &&
@@ -15,9 +32,10 @@ function rectsOverlap(a, b) {
   );
 }
 
-function validate(manifest, board) {
+function validate(manifest, board, { minimal = false } = {}) {
   const errors = [];
   const warnings = [];
+  let maxFrameWordsCount = 0;
 
   if (!manifest || typeof manifest !== "object") {
     return { errors: ["scenes.json must be a JSON object."], warnings };
@@ -117,13 +135,56 @@ function validate(manifest, board) {
     if (!Array.isArray(s?.mustHitNumbers)) {
       warnings.push(`Scene "${id}" missing mustHitNumbers array.`);
     }
+
+    if (rect) {
+      const frameEls = board.elements.filter(
+        (el) => el && !el.isDeleted && el.frameId === s.frameId && el.type !== "frame"
+      );
+      const maxFrameWords = minimal ? MINIMAL_MAX_FRAME_WORDS : DEFAULT_MAX_FRAME_WORDS;
+      const maxElWords = minimal ? MINIMAL_MAX_ELEMENT_WORDS : DEFAULT_MAX_ELEMENT_WORDS;
+      const maxSubLines = minimal ? MINIMAL_MAX_SUBLABEL_LINES : DEFAULT_MAX_SUBLABEL_LINES;
+      const bucket = minimal ? errors : warnings;
+      let frameWords = 0;
+
+      for (const el of frameEls) {
+        const fields = [el.text, el.label, el.sublabel, el.edgeLabel].filter(
+          (v) => typeof v === "string" && v.trim().length > 0
+        );
+        for (const field of fields) {
+          const w = countCanvasWords(field);
+          frameWords += w;
+          if (w > maxElWords) {
+            bucket.push(
+              `Scene "${id}" element "${el.id}" has ${w} words (max ${maxElWords}${minimal ? " in --minimal mode" : ""}). Move sentences to Presenter Notes.`
+            );
+          }
+        }
+        if (typeof el.sublabel === "string" && el.sublabel.trim().length > 0) {
+          const lines = el.sublabel.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+          if (lines > maxSubLines) {
+            bucket.push(
+              `Scene "${id}" element "${el.id}" has a ${lines}-line sublabel (max ${maxSubLines}). Avoid bullet lists inside cards.`
+            );
+          }
+        }
+      }
+
+      if (frameWords > maxFrameWords) {
+        bucket.push(
+          `Scene "${id}" displays ${frameWords} words on canvas (max ${maxFrameWords}${minimal ? " in --minimal mode" : ""}). Let the presenter talk; trim extra text.`
+        );
+      }
+      if (frameWords > maxFrameWordsCount) maxFrameWordsCount = frameWords;
+    }
   }
 
-  return { errors, warnings };
+  return { errors, warnings, maxFrameWords: maxFrameWordsCount };
 }
 
 async function main() {
-  const args = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
+  const minimal = rawArgs.includes("--minimal");
+  const args = rawArgs.filter((a) => a !== "--minimal");
   const videosRoot = process.env.DRAWLEL_VIDEOS_DIR?.trim()
     ? path.resolve(process.env.DRAWLEL_VIDEOS_DIR.trim())
     : path.join(process.cwd(), "videos");
@@ -157,15 +218,16 @@ async function main() {
       ]);
       const manifest = JSON.parse(manifestRaw);
       const board = JSON.parse(boardRaw);
-      const { errors, warnings } = validate(manifest, board);
+      const { errors, warnings, maxFrameWords } = validate(manifest, board, { minimal });
+      const modeTag = minimal ? " [minimal]" : "";
 
       if (errors.length === 0) {
         console.log(
-          `[PASS] ${slug} (${manifest.scenes.length} scenes, ${board.elements.length} elements, ${warnings.length} warning${warnings.length === 1 ? "" : "s"})`
+          `[PASS] ${slug}${modeTag} (${manifest.scenes.length} scenes, ${board.elements.length} elements, max ${maxFrameWords} words/frame, ${warnings.length} warning${warnings.length === 1 ? "" : "s"})`
         );
       } else {
         hasErrors = true;
-        console.error(`[FAIL] ${slug}`);
+        console.error(`[FAIL] ${slug}${modeTag}`);
         for (const e of errors) console.error(`  ERROR: ${e}`);
       }
       for (const w of warnings) console.warn(`  WARN:  ${w}`);

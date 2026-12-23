@@ -39,12 +39,36 @@ export function isBoardShape(input: unknown): input is DrawlelBoardFile {
   return obj.format === "drawlel-board" && Array.isArray(obj.elements);
 }
 
+export interface ValidationOptions {
+  /** Strict visual-first YouTube mode: enforces ultra-minimal canvas copy. */
+  minimal?: boolean;
+}
+
+const DEFAULT_MAX_FRAME_WORDS = 70;
+const DEFAULT_MAX_ELEMENT_WORDS = 15;
+const DEFAULT_MAX_SUBLABEL_LINES = 2;
+
+const MINIMAL_MAX_FRAME_WORDS = 28;
+const MINIMAL_MAX_ELEMENT_WORDS = 6;
+const MINIMAL_MAX_SUBLABEL_LINES = 1;
+
+export function countCanvasWords(value: string): number {
+  const cleaned = value
+    .replace(/[•→←↑↓—–|/·+×=<>[\](){}]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return 0;
+  return cleaned.split(" ").filter((tok) => tok.length > 0).length;
+}
+
 export function validateVideoData(
   manifestInput: unknown,
-  boardInput: unknown
+  boardInput: unknown,
+  options: ValidationOptions = {}
 ): ValidationResult {
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
+  const minimal = Boolean(options.minimal);
 
   if (!manifestInput || typeof manifestInput !== "object") {
     errors.push({
@@ -240,6 +264,56 @@ export function validateVideoData(
         message: `Scene "${label}" should define mustHitNumbers as an array.`,
         sceneId: label,
       });
+    }
+
+    if (typeof scene.frameId === "string" && framesById.has(scene.frameId)) {
+      const frameEls = board.elements.filter(
+        (el) => el && !el.isDeleted && el.frameId === scene.frameId && el.type !== "frame"
+      );
+      const maxFrameWords = minimal ? MINIMAL_MAX_FRAME_WORDS : DEFAULT_MAX_FRAME_WORDS;
+      const maxElWords = minimal ? MINIMAL_MAX_ELEMENT_WORDS : DEFAULT_MAX_ELEMENT_WORDS;
+      const maxSubLines = minimal ? MINIMAL_MAX_SUBLABEL_LINES : DEFAULT_MAX_SUBLABEL_LINES;
+      const target = minimal ? errors : warnings;
+      const level = minimal ? "error" : "warning";
+      let frameWords = 0;
+
+      for (const el of frameEls) {
+        const fields = [el.text, el.label, el.sublabel, el.edgeLabel].filter(
+          (v): v is string => typeof v === "string" && v.trim().length > 0
+        );
+        for (const field of fields) {
+          const w = countCanvasWords(field);
+          frameWords += w;
+          if (w > maxElWords) {
+            target.push({
+              level,
+              code: minimal ? "MINIMAL_ELEMENT_WORDS" : "ELEMENT_PROSE_WALL",
+              message: `Scene "${label}" element "${el.id}" has ${w} words (max ${maxElWords}${minimal ? " in minimal mode" : ""}). Keep canvas labels crisp; move sentences to Presenter Notes.`,
+              sceneId: label,
+            });
+          }
+        }
+        if (typeof el.sublabel === "string" && el.sublabel.trim().length > 0) {
+          const lines = el.sublabel.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+          if (lines > maxSubLines) {
+            target.push({
+              level,
+              code: minimal ? "MINIMAL_SUBLABEL_LINES" : "SUBLABEL_MULTILINE",
+              message: `Scene "${label}" element "${el.id}" has a ${lines}-line sublabel (max ${maxSubLines}). Avoid bullet lists inside cards.`,
+              sceneId: label,
+            });
+          }
+        }
+      }
+
+      if (frameWords > maxFrameWords) {
+        target.push({
+          level,
+          code: minimal ? "MINIMAL_FRAME_WORDS" : "FRAME_WORD_WALL",
+          message: `Scene "${label}" displays ${frameWords} words on canvas (max ${maxFrameWords}${minimal ? " in minimal mode" : ""}). Let the presenter talk; strip extra text.`,
+          sceneId: label,
+        });
+      }
     }
   }
 

@@ -262,7 +262,7 @@ server.registerTool(
 server.registerTool(
   "add_scene",
   {
-    description: "Add a new 16:9 (1920x1080) chalk scene frame and Presenter Notes to a Drawlel board.",
+    description: "Add a new 16:9 (1920x1080) chalk scene frame and Presenter Notes to a Drawlel board. Keep title concise (1-4 words) and omit long subtitles so viewers watch the presenter.",
     inputSchema: {
       slug: z.string(),
       title: z.string(),
@@ -375,7 +375,7 @@ server.registerTool(
   "draw_elements",
   {
     description:
-      "Draw chalk elements (rect, ellipse, diamond, text, arrow, line, badge, bar, stroke) onto a scene frame. Coordinates default to frame-local (0..1920, 0..1080) and immediately animate live in the browser!",
+      "Draw chalk elements (rect, ellipse, diamond, text, arrow, line, badge, bar, stroke) onto a scene frame. Coordinates default to frame-local (0..1920, 0..1080) and immediately animate live in the browser! Keep canvas labels ultra-minimal (1-3 words, no sentences or bullet lists inside cards) and put spoken explanation in Presenter Notes.",
     inputSchema: {
       slug: z.string(),
       frameId: z.string(),
@@ -419,7 +419,7 @@ server.registerTool(
   "draw_diagram",
   {
     description:
-      "Automatically draw a polished left-to-right animated chalk flow diagram (nodes + flowing glowing arrows + optional bottom takeaway strip) inside a 16:9 scene frame.",
+      "Automatically draw a polished left-to-right animated chalk flow diagram (nodes + flowing glowing arrows + optional short takeaway label) inside a 16:9 scene frame. Use 1-3 word node titles and avoid sentences.",
     inputSchema: {
       slug: z.string(),
       frameId: z.string(),

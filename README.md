@@ -284,7 +284,7 @@ npm run start            # Serve production build
 npm run mcp              # Run Drawlel MCP stdio server
 npm run typecheck        # TypeScript check (tsc --noEmit)
 npm test                 # Run unit tests (node --test)
-npm run validate-video   # Validate all boards in videos/
+npm run validate-video           # Validate all boards in videos/ (add -- --minimal for strict low-text check)
 npm run export-showcase  # Regenerate docs/assets/*.png via headless Chromium
 npm run install-launcher # Install local Linux app launcher
 ```

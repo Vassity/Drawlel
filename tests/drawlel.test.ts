@@ -164,6 +164,68 @@ test("getVideosRoot respects DRAWLEL_VIDEOS_DIR when no custom root is provided"
   }
 });
 
+test("validation flags prose-heavy canvases and enforces --minimal word budget", () => {
+  const manifest = {
+    version: 1,
+    slug: "dense-check",
+    title: "Dense Check",
+    aspectRatio: "16:9",
+    scenes: [
+      {
+        id: "s1",
+        frameId: "f1",
+        title: "One",
+        hookLine: "Spoken hook lives here.",
+        talkingPoints: ["Bullet one"],
+        mustHitNumbers: [],
+      },
+    ],
+  };
+  const denseBoard = {
+    format: "drawlel-board",
+    version: 1,
+    background: "#050806",
+    elements: [
+      { id: "f1", type: "frame", frameId: null, x: 0, y: 0, width: 1920, height: 1080 },
+      {
+        id: "c1",
+        type: "rect",
+        frameId: "f1",
+        x: 100,
+        y: 200,
+        width: 500,
+        height: 300,
+        label: "TOO MANY WORDS",
+        sublabel: "Line one explains way too much\nLine two adds another bullet\nLine three is a wall",
+      },
+    ],
+  };
+
+  const warnRes = validateVideoData(manifest, denseBoard);
+  assert.ok(warnRes.warnings.some((w) => w.code === "SUBLABEL_MULTILINE"));
+  assert.ok(warnRes.warnings.some((w) => w.code === "ELEMENT_PROSE_WALL"));
+
+  const minFail = validateVideoData(manifest, denseBoard, { minimal: true });
+  assert.equal(minFail.valid, false);
+  assert.ok(minFail.errors.some((e) => e.code === "MINIMAL_SUBLABEL_LINES"));
+  assert.ok(minFail.errors.some((e) => e.code === "MINIMAL_ELEMENT_WORDS"));
+
+  const cleanBoard = {
+    format: "drawlel-board",
+    version: 1,
+    background: "#050806",
+    elements: [
+      { id: "f1", type: "frame", frameId: null, x: 0, y: 0, width: 1920, height: 1080 },
+      { id: "t1", type: "text", frameId: "f1", x: 184, y: 80, width: 800, height: 76, text: "LOCAL STACK" },
+      { id: "c1", type: "rect", frameId: "f1", x: 184, y: 300, width: 400, height: 280, icon: "lock", label: "NODE 20" },
+    ],
+  };
+  const minPass = validateVideoData(manifest, cleanBoard, { minimal: true });
+  assert.equal(minPass.valid, true);
+  assert.equal(minPass.errors.length, 0);
+  assert.equal(minPass.warnings.length, 0);
+});
+
 test("computeEphemeralAlpha holds full opacity while drawing and fades out smoothly after holdMs", () => {
   const drawing = { completedAtMs: null, holdMs: 3000, fadeMs: 1000 };
   assert.equal(computeEphemeralAlpha(drawing, 99999), 1);

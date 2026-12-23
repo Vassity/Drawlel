@@ -164,3 +164,14 @@ Two tall `hachure` cards (`x = 96` and `x = 1004`, `width: 820, height: 520`) fr
   "order": 5
 }
 ```
+
+## 5. Minimal-Text Card Pattern (Show, Don't Read)
+Put explanatory sentences inside **Presenter Notes (`scenes.json`)**, never on the chalkboard:
+- **Bad (distracts viewers from the speaker):**
+  - `label`: `"CLOUD WHITEBOARDS"`
+  - `sublabel`: `"Slow setup • Generic look\nNotes leak onto your stream\nNot built for recording"`
+- **Good (instant 0.5s visual comprehension):**
+  - `icon`: `"flame"`
+  - `label`: `"CLOUD"`
+  - Companion pill badge: `"SLOW • LEAKED"`
+  - Spoken details live in `scenes.json` (`hookLine`, `talkingPoints`, `mustHitNumbers`).

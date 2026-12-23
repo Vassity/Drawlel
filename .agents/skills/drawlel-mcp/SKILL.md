@@ -23,7 +23,9 @@ Use this skill when connected to `drawlel-mcp` (`node mcp/server.mjs`) and the u
 6. **Refine cleanly**: `delete_element` removes one item; `clear_scene` wipes drawn elements inside a frame while preserving the frame itself.
 
 ## Quality Habits
+- **Show, don't read**: keep canvas text ultra-minimal (`1–3` words/label, omit subtitles, never put sentences or bullet lists inside cards) so viewers listen to the presenter. Target **`<= 28` words/frame** and put all spoken detail inside `update_scene_notes`.
+- **3 Hero Drawings + Follow-Ups**: anchor the board with 2–3 dramatic custom visuals (hub fan-out, curved feedback loop, looping chalk graph) and keep connecting scenes light and icon-forward.
 - Use **visual metaphors** (`icon` on cards, `curved: true` + `edgeLabel` on arrows, `graph` for numbers/comparisons).
 - Prefer `fillStyle: "hachure"` on cards for Drawlel's signature chalkboard texture.
 - Use `loopAnimation: true` sparingly (1 hero chart or meter per scene) so the frame feels alive without distracting.
-- After bulk changes, run `npm run validate-video <slug>` when shell access is available.
+- After bulk changes, run `npm run validate-video -- --minimal <slug>` when shell access is available.
