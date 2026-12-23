@@ -35,6 +35,7 @@ export interface RenderOptions {
   viewportH: number;
   nowMs: number;
   sceneElapsedMs: number;
+  elementAnimStarts: Map<string, number>;
   animateDrawOn: boolean;
   cleanMode: boolean;
   overviewMode: boolean;
@@ -483,18 +484,44 @@ function elementDrawProgress(
   totalInFrame: number,
   opts: RenderOptions
 ): number {
-  if (
-    !opts.animateDrawOn ||
-    opts.overviewMode ||
-    el.type === "frame" ||
-    el.type === "stroke"
-  ) {
+  if (el.type === "frame") return 1;
+
+  const duration = Math.max(250, el.animDurationMs ?? 950);
+
+  // 1. Continuous per-element loop (works even in OBS Clean Mode!)
+  if (el.loopAnimation) {
+    const holdMs = 1500;
+    const fadeResetMs = 260;
+    const cycleMs = duration + holdMs + fadeResetMs;
+    const startOffset = opts.elementAnimStarts.get(el.id) ?? 0;
+    const t = (((opts.nowMs - startOffset) % cycleMs) + cycleMs) % cycleMs;
+    if (t <= duration) {
+      return easeOutCubic(Math.max(0.02, t / duration));
+    }
+    if (t <= duration + holdMs) {
+      return 1;
+    }
+    const fadeOut = 1 - (t - duration - holdMs) / fadeResetMs;
+    return Math.max(0.02, fadeOut);
+  }
+
+  // 2. Explicit one-shot replay on a clicked element
+  const manualStart = opts.elementAnimStarts.get(el.id);
+  if (manualStart !== undefined) {
+    const elapsed = opts.nowMs - manualStart;
+    if (elapsed >= 0 && elapsed < duration) {
+      return easeOutCubic(Math.max(0.02, elapsed / duration));
+    }
+  }
+
+  // 3. Scene entrance draw-on choreography
+  if (!opts.animateDrawOn || opts.overviewMode || el.type === "stroke") {
     return 1;
   }
   const perItemDelay = Math.min(82, 860 / Math.max(1, totalInFrame));
-  const duration = 380;
+  const sceneDur = 380;
   const start = orderRank * perItemDelay;
-  const raw = (opts.sceneElapsedMs - start) / duration;
+  const raw = (opts.sceneElapsedMs - start) / sceneDur;
   return easeOutCubic(Math.max(0, Math.min(1, raw)));
 }
 
@@ -1156,9 +1183,10 @@ function drawElement(
       el.x + px,
       el.y + py,
     ]);
+    const sliced = slicePolylineByProgress(absPts, progress);
     strokeChalkPolyline(
       ctx,
-      absPts,
+      sliced.pts,
       strokeColor,
       sw,
       baseAlpha,
@@ -1232,7 +1260,12 @@ export function renderDrawlelScene(
 
   for (const el of others) {
     let progress = 1;
-    if (opts.animateDrawOn && el.frameId === opts.activeFrameId) {
+    const hasCustomAnim =
+      Boolean(el.loopAnimation) || opts.elementAnimStarts.has(el.id);
+    if (
+      hasCustomAnim ||
+      (opts.animateDrawOn && el.frameId === opts.activeFrameId)
+    ) {
       progress = elementDrawProgress(
         el,
         rankById.get(el.id) ?? 0,

@@ -20,12 +20,15 @@ import {
   NotebookPen,
   PenTool,
   Play,
+  Repeat,
   Save,
   Sparkles,
   Square,
   Trash2,
   Type,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import {
   computeFrameCamera,
@@ -202,6 +205,7 @@ export function StageClient({
     durationMs: number;
   } | null>(null);
   const sceneEnteredMsRef = useRef<number>(0);
+  const elementAnimStartsRef = useRef<Map<string, number>>(new Map());
 
   const syncBusRef = useRef<SyncBus | null>(null);
   const clientIdRef = useRef<string>("");
@@ -230,6 +234,9 @@ export function StageClient({
   const [animateDrawOn, setAnimateDrawOn] = useState(true);
   const [showDust, setShowDust] = useState(initialBoard.dustMotes !== false);
   const [selectionCount, setSelectionCount] = useState(0);
+  const [selectedLooping, setSelectedLooping] = useState(false);
+  const [selectedSpeedMs, setSelectedSpeedMs] = useState(950);
+  const [zoomPercent, setZoomPercent] = useState(100);
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -261,6 +268,17 @@ export function StageClient({
     const next = new Set(ids);
     selectedIdsRef.current = next;
     setSelectionCount(next.size);
+    if (next.size > 0) {
+      const selectedEls = boardRef.current.elements.filter(
+        (el) => !el.isDeleted && next.has(el.id)
+      );
+      setSelectedLooping(
+        selectedEls.length > 0 && selectedEls.every((el) => Boolean(el.loopAnimation))
+      );
+      setSelectedSpeedMs(selectedEls[0]?.animDurationMs ?? 950);
+    } else {
+      setSelectedLooping(false);
+    }
   }, []);
 
   const flashNotice = useCallback((msg: string, ms = 1600) => {
@@ -274,6 +292,66 @@ export function StageClient({
     undoStackRef.current.push(structuredClone(boardRef.current.elements));
     if (undoStackRef.current.length > 50) undoStackRef.current.shift();
     redoStackRef.current = [];
+  }, []);
+
+  const playSelectedAnimation = useCallback(() => {
+    if (selectedIdsRef.current.size === 0) return;
+    const now = performance.now();
+    for (const id of selectedIdsRef.current) {
+      elementAnimStartsRef.current.set(id, now);
+    }
+  }, []);
+
+  const toggleLoopSelected = useCallback(() => {
+    if (selectedIdsRef.current.size === 0) return;
+    pushUndo();
+    const nextLoop = !selectedLooping;
+    const now = performance.now();
+    for (const el of boardRef.current.elements) {
+      if (!el.isDeleted && selectedIdsRef.current.has(el.id)) {
+        el.loopAnimation = nextLoop;
+        if (nextLoop) {
+          el.animDurationMs = el.animDurationMs ?? selectedSpeedMs;
+          elementAnimStartsRef.current.set(el.id, now);
+        }
+      }
+    }
+    setSelectedLooping(nextLoop);
+    setIsDirty(true);
+    flashNotice(nextLoop ? "Loop ON (persists when saved)" : "Loop OFF", 1800);
+  }, [flashNotice, pushUndo, selectedLooping, selectedSpeedMs]);
+
+  const setSelectedSpeed = useCallback(
+    (ms: number) => {
+      if (selectedIdsRef.current.size === 0) return;
+      pushUndo();
+      const now = performance.now();
+      for (const el of boardRef.current.elements) {
+        if (!el.isDeleted && selectedIdsRef.current.has(el.id)) {
+          el.animDurationMs = ms;
+          elementAnimStartsRef.current.set(el.id, now);
+        }
+      }
+      setSelectedSpeedMs(ms);
+      setIsDirty(true);
+    },
+    [pushUndo]
+  );
+
+  const zoomBy = useCallback((factor: number) => {
+    camAnimRef.current = null;
+    const cam = cameraRef.current;
+    const sx = viewportRef.current.width / 2;
+    const sy = viewportRef.current.height / 2;
+    const nextZoom = Math.max(0.08, Math.min(4.5, cam.zoom * factor));
+    const wx = sx / cam.zoom - cam.scrollX;
+    const wy = sy / cam.zoom - cam.scrollY;
+    cameraRef.current = {
+      zoom: nextZoom,
+      scrollX: sx / nextZoom - wx,
+      scrollY: sy / nextZoom - wy,
+    };
+    setZoomPercent(Math.round(nextZoom * 100));
   }, []);
 
   const moveCameraToRect = useCallback(
@@ -578,6 +656,7 @@ export function StageClient({
     ro.observe(container);
 
     let rafId = 0;
+    let lastZoomReport = 0;
     const loop = (nowMs: number) => {
       if (camAnimRef.current) {
         const anim = camAnimRef.current;
@@ -589,6 +668,12 @@ export function StageClient({
           t
         );
         if (t >= 1) camAnimRef.current = null;
+      }
+
+      if (nowMs - lastZoomReport > 140) {
+        const pct = Math.round(cameraRef.current.zoom * 100);
+        setZoomPercent((prev) => (prev === pct ? prev : pct));
+        lastZoomReport = nowMs;
       }
 
       if (laserTrailRef.current.length > 0) {
@@ -607,6 +692,7 @@ export function StageClient({
         viewportH: viewportRef.current.height,
         nowMs,
         sceneElapsedMs: nowMs - sceneEnteredMsRef.current,
+        elementAnimStarts: elementAnimStartsRef.current,
         animateDrawOn: animateDrawOnRef.current,
         cleanMode: cleanModeRef.current,
         overviewMode: overviewModeRef.current,
@@ -623,7 +709,42 @@ export function StageClient({
     };
 
     rafId = requestAnimationFrame(loop);
+
+    // Non-passive native wheel handler GUARANTEES Ctrl/Cmd+Scroll zooms the
+    // Drawlel canvas instead of triggering browser page zoom!
+    const handleNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      camAnimRef.current = null;
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const cam = cameraRef.current;
+
+      if (e.ctrlKey || e.metaKey) {
+        const delta = Math.max(-60, Math.min(60, e.deltaY));
+        const factor = Math.exp(-delta * 0.0045);
+        const nextZoom = Math.max(0.08, Math.min(4.5, cam.zoom * factor));
+        const worldX = sx / cam.zoom - cam.scrollX;
+        const worldY = sy / cam.zoom - cam.scrollY;
+        cameraRef.current = {
+          zoom: nextZoom,
+          scrollX: sx / nextZoom - worldX,
+          scrollY: sy / nextZoom - worldY,
+        };
+        setZoomPercent(Math.round(nextZoom * 100));
+      } else {
+        cameraRef.current = {
+          ...cam,
+          scrollX: cam.scrollX - e.deltaX / cam.zoom,
+          scrollY: cam.scrollY - e.deltaY / cam.zoom,
+        };
+      }
+    };
+    canvas.addEventListener("wheel", handleNativeWheel, { passive: false });
+
     return () => {
+      canvas.removeEventListener("wheel", handleNativeWheel);
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
@@ -712,6 +833,21 @@ export function StageClient({
         return;
       }
 
+      if ((e.metaKey || e.ctrlKey) && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        zoomBy(1.15);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "-") {
+        e.preventDefault();
+        zoomBy(0.87);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "0") {
+        e.preventDefault();
+        moveCameraToScene(sceneIndexRef.current, 280);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         handleSaveBoard();
@@ -791,6 +927,12 @@ export function StageClient({
         setActiveTool("arrow");
       } else if (key === "t") {
         setActiveTool("text");
+      } else if (e.key === "Enter" && selectedIdsRef.current.size > 0) {
+        e.preventDefault();
+        playSelectedAnimation();
+      } else if (key === "l" && e.shiftKey && selectedIdsRef.current.size > 0) {
+        e.preventDefault();
+        toggleLoopSelected();
       } else if (key === "l") {
         setActiveTool((t) => (t === "laser" ? "select" : "laser"));
       } else if (key === "e") {
@@ -842,13 +984,16 @@ export function StageClient({
     handleSaveBoard,
     moveCameraToScene,
     openPresenterWindow,
+    playSelectedAnimation,
     redo,
     selectAllInActiveScene,
     setSelection,
     textDraft,
     toggleCleanMode,
+    toggleLoopSelected,
     toggleOverview,
     undo,
+    zoomBy,
   ]);
 
   const getPointerCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1252,34 +1397,6 @@ export function StageClient({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    camAnimRef.current = null;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const cam = cameraRef.current;
-
-    if (e.ctrlKey || e.metaKey) {
-      const factor = e.deltaY < 0 ? 1.08 : 0.92;
-      const nextZoom = Math.max(0.08, Math.min(4.5, cam.zoom * factor));
-      const worldX = sx / cam.zoom - cam.scrollX;
-      const worldY = sy / cam.zoom - cam.scrollY;
-      cameraRef.current = {
-        zoom: nextZoom,
-        scrollX: sx / nextZoom - worldX,
-        scrollY: sy / nextZoom - worldY,
-      };
-    } else {
-      // Smooth two-finger / wheel panning just like a pro canvas
-      cameraRef.current = {
-        ...cam,
-        scrollX: cam.scrollX - e.deltaX / cam.zoom,
-        scrollY: cam.scrollY - e.deltaY / cam.zoom,
-      };
-    }
-  };
-
   const commitTextDraft = () => {
     if (!textDraft) return;
     const val = textDraft.value.trim();
@@ -1337,14 +1454,112 @@ export function StageClient({
     >
       <canvas
         ref={canvasRef}
-        className={`block h-full w-full touch-none ${cursorClass}`}
+        className={`block h-full w-full touch-none overscroll-none ${cursorClass}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onDoubleClick={handleDoubleClick}
-        onWheel={handleWheel}
       />
+
+      {/* Per-Element Animation Inspector Bar (appears when selecting ANY chart, bar, card, arrow, etc.) */}
+      {!cleanMode && selectionCount > 0 && (
+        <div className="fixed left-1/2 top-4 z-40 flex -translate-x-1/2 items-center gap-1.5 rounded-xl border border-[#1d2922] bg-[#0b100d]/95 px-2.5 py-1.5 backdrop-blur">
+          <span className="px-1 font-mono text-[11px] text-slate-400">
+            {selectionCount} selected
+          </span>
+          <div className="h-4 w-px bg-[#1d2922]" />
+          <button
+            type="button"
+            onClick={playSelectedAnimation}
+            title="Play draw animation once (Enter)"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4ade80]/15 px-2.5 py-1 text-xs font-semibold text-[#4ade80] transition hover:bg-[#4ade80]/25"
+          >
+            <Play className="h-3.5 w-3.5" />
+            Play
+          </button>
+          <button
+            type="button"
+            onClick={toggleLoopSelected}
+            title="Keep looping this animation while recording (Shift+L)"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+              selectedLooping
+                ? "bg-[#4ade80] text-[#050806]"
+                : "border border-[#1d2922] bg-[#111915] text-slate-300 hover:border-[#2e4438]"
+            }`}
+          >
+            <Repeat className="h-3.5 w-3.5" />
+            {selectedLooping ? "Looping" : "Loop"}
+          </button>
+          <div className="flex items-center rounded-lg border border-[#1d2922] bg-[#050806] p-0.5 text-[11px]">
+            {[
+              { label: "Fast", ms: 520 },
+              { label: "Normal", ms: 950 },
+              { label: "Slow", ms: 1800 },
+            ].map((sp) => (
+              <button
+                key={sp.ms}
+                type="button"
+                onClick={() => setSelectedSpeed(sp.ms)}
+                className={`rounded-md px-2 py-0.5 transition ${
+                  selectedSpeedMs === sp.ms
+                    ? "bg-[#18261e] font-semibold text-[#4ade80]"
+                    : "text-slate-500 hover:text-slate-200"
+                }`}
+              >
+                {sp.label}
+              </button>
+            ))}
+          </div>
+          <div className="h-4 w-px bg-[#1d2922]" />
+          <button
+            type="button"
+            onClick={duplicateSelected}
+            title="Duplicate (Ctrl/Cmd+D)"
+            className="rounded-md p-1.5 text-slate-300 hover:bg-[#141e18] hover:text-[#4ade80]"
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={deleteSelected}
+            title="Delete (Del)"
+            className="rounded-md p-1.5 text-rose-300 hover:bg-rose-500/15"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Bottom-Right Zoom Pill */}
+      {!cleanMode && (
+        <div className="fixed bottom-4 right-4 z-40 flex items-center gap-0.5 rounded-xl border border-[#1d2922] bg-[#0b100d]/92 px-1.5 py-1.5 backdrop-blur">
+          <button
+            type="button"
+            onClick={() => zoomBy(0.84)}
+            title="Zoom out (Ctrl+-)"
+            className="rounded-md p-1 text-slate-300 hover:bg-[#141e18]"
+          >
+            <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => moveCameraToScene(sceneIndexRef.current, 260)}
+            title="Reset zoom to fit scene (Ctrl+0)"
+            className="min-w-[46px] rounded-md px-1 py-0.5 font-mono text-[11px] font-medium text-slate-300 hover:bg-[#141e18]"
+          >
+            {zoomPercent}%
+          </button>
+          <button
+            type="button"
+            onClick={() => zoomBy(1.19)}
+            title="Zoom in (Ctrl++)"
+            className="rounded-md p-1 text-slate-300 hover:bg-[#141e18]"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Validation error strip */}
       {!cleanMode && validation.errors.length > 0 && (

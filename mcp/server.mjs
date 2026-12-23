@@ -143,6 +143,8 @@ const elementSchema = z.object({
     values: z.array(z.number()),
   })).optional(),
   graphLabels: z.array(z.string()).optional(),
+  loopAnimation: z.boolean().optional(),
+  animDurationMs: z.number().optional(),
 });
 
 const server = new McpServer({

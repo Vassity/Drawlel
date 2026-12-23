@@ -85,6 +85,9 @@ export interface DrawlelElement {
   seed?: number;
   order?: number;
   isDeleted?: boolean;
+  // Per-element animation & live loop
+  loopAnimation?: boolean;
+  animDurationMs?: number;
   // Frame & metadata
   name?: string;
   // Text / labels

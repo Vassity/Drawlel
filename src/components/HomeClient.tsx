@@ -5,15 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
-  CheckCircle2,
   Clock,
-  Cpu,
-  ExternalLink,
+  EyeOff,
   Layers,
-  MonitorPlay,
   NotebookPen,
+  Play,
   Plus,
-  Sparkles,
   X,
 } from "lucide-react";
 import type { VideoSummary } from "@/lib/types";
@@ -34,11 +31,10 @@ export function HomeClient({
   const [videos, setVideos] = useState<VideoSummary[]>(initialVideos);
   const [showCreate, setShowCreate] = useState(false);
   const [title, setTitle] = useState("");
-  const [slug, setSlug] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Auto-refresh board list when an MCP agent creates or edits a board
+  // Auto-refresh when a new board is created by an agent
   useEffect(() => {
     const source = new EventSource("/api/events");
     source.onmessage = async (event) => {
@@ -61,7 +57,7 @@ export function HomeClient({
     return () => source.close();
   }, []);
 
-  const openDualWindow = (videoSlug: string) => {
+  const openWithNotes = (videoSlug: string) => {
     window.open(
       `/presenter/${videoSlug}`,
       `drawlel-presenter-${videoSlug}`,
@@ -74,7 +70,7 @@ export function HomeClient({
     e.preventDefault();
     setError(null);
     if (!title.trim()) {
-      setError("Please enter a video title.");
+      setError("Give your board a short title.");
       return;
     }
 
@@ -83,20 +79,16 @@ export function HomeClient({
       const res = await fetch("/api/videos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: title.trim(),
-          slug: slug.trim() || undefined,
-        }),
+        body: JSON.stringify({ title: title.trim() }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data?.error || "Failed to create board.");
+        setError(data?.error || "Could not create board.");
         setCreating(false);
         return;
       }
 
       setTitle("");
-      setSlug("");
       setShowCreate(false);
       router.push(`/present/${data.slug}`);
     } catch (err) {
@@ -109,19 +101,19 @@ export function HomeClient({
   return (
     <div className="min-h-screen bg-[#050806] text-[#f4f7f5]">
       <header className="border-b border-[#1d2922]/80 bg-[#050806]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-3">
             <img
               src="/drawlel-icon.svg"
               alt="Drawlel"
-              className="h-9 w-9 rounded-lg border border-sky-400/25"
+              className="h-9 w-9 rounded-lg border border-[#1d2922]"
             />
             <div>
               <h1 className="text-base font-semibold tracking-tight text-[#f4f7f5]">
                 Drawlel
               </h1>
               <p className="text-xs text-slate-400">
-                Original Chalk Whiteboard Studio · HiDPI + MCP
+                Chalk whiteboard for your videos
               </p>
             </div>
           </div>
@@ -132,7 +124,7 @@ export function HomeClient({
               setError(null);
               setShowCreate(true);
             }}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#4ade80]/30 bg-[#4ade80]/10 px-3.5 py-2 text-sm font-medium text-emerald-200 transition hover:bg-[#4ade80]/20"
+            className="inline-flex items-center gap-2 rounded-lg bg-[#4ade80] px-4 py-2 text-sm font-semibold text-[#050806] transition hover:bg-[#34e89e]"
           >
             <Plus className="h-4 w-4" />
             New Board
@@ -140,31 +132,62 @@ export function HomeClient({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-10">
-        <div className="mb-8 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-[#f4f7f5]">
-              Your Chalk Boards
-            </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Stored locally in{" "}
-              <code className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-xs text-[#4ade80]">
-                videos/&lt;slug&gt;/
-              </code>{" "}
-              with <code className="font-mono text-xs text-slate-300">scenes.json</code>{" "}
-              and{" "}
-              <code className="font-mono text-xs text-slate-300">
-                board.drawlel.json
-              </code>
-              .
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400">
-            <Sparkles className="h-3.5 w-3.5 text-[#4ade80]" />
-            {videos.length} {videos.length === 1 ? "board" : "boards"} ready
-          </span>
+      <main className="mx-auto max-w-5xl px-6 py-10">
+        {/* Clear, friendly welcome */}
+        <div className="mb-8">
+          <h2 className="text-2xl font-semibold tracking-tight text-[#f4f7f5]">
+            Your Boards
+          </h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Click <strong className="text-slate-200">Open Board</strong> to jump
+            straight into your chalkboard canvas.
+          </p>
         </div>
 
+        {/* Simple 3-step visual strip */}
+        <div className="mb-8 grid gap-3 sm:grid-cols-3">
+          <div className="flex items-start gap-3 rounded-xl border border-[#1d2922] bg-[#0b100d] p-4">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#4ade80] font-mono text-xs font-bold text-[#050806]">
+              1
+            </span>
+            <div>
+              <p className="text-sm font-medium text-[#f4f7f5]">Open Board</p>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Drag, sketch, zoom, and animate charts in chalk.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3 rounded-xl border border-[#1d2922] bg-[#0b100d] p-4">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#5b8cff] font-mono text-xs font-bold text-[#050806]">
+              2
+            </span>
+            <div>
+              <p className="text-sm font-medium text-[#f4f7f5]">
+                Speaker Notes <span className="text-slate-500">(optional)</span>
+              </p>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Opens your private bullet points in a separate popup.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3 rounded-xl border border-[#1d2922] bg-[#0b100d] p-4">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#facc15] font-mono text-xs font-bold text-[#050806]">
+              3
+            </span>
+            <div>
+              <p className="text-sm font-medium text-[#f4f7f5]">
+                Press <kbd className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-[11px] text-[#4ade80]">P</kbd> to record
+              </p>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Hides all buttons so only the chalkboard shows on video.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Boards Grid */}
         {videos.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[#1d2922] bg-[#0b100d] p-12 text-center">
             <Layers className="mx-auto mb-3 h-8 w-8 text-slate-500" />
@@ -172,7 +195,7 @@ export function HomeClient({
               No boards yet
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              Click New Board or ask a connected MCP agent to draw one.
+              Click <strong>New Board</strong> above to create your first one.
             </p>
           </div>
         ) : (
@@ -180,33 +203,23 @@ export function HomeClient({
             {videos.map((video) => (
               <div
                 key={video.slug}
-                className="flex flex-col justify-between rounded-xl border border-[#1d2922] bg-[#0b100d] p-5 transition hover:border-slate-600"
+                className="flex flex-col justify-between rounded-xl border border-[#1d2922] bg-[#0b100d] p-6 transition hover:border-[#2e4438]"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="truncate text-lg font-semibold text-[#f4f7f5]">
-                        {video.title}
-                      </h3>
-                      <p className="mt-0.5 font-mono text-xs text-slate-500">
-                        {video.slug}
-                      </p>
-                    </div>
-                    {video.valid ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-teal-400/30 bg-teal-400/10 px-2.5 py-0.5 text-[11px] font-medium text-teal-200">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Ready
-                      </span>
-                    ) : (
+                    <h3 className="text-lg font-semibold text-[#f4f7f5]">
+                      {video.title}
+                    </h3>
+                    {!video.valid && (
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-400/30 bg-rose-400/10 px-2.5 py-0.5 text-[11px] font-medium text-rose-200">
                         <AlertTriangle className="h-3 w-3" />
-                        {video.errorCount} error{video.errorCount === 1 ? "" : "s"}
+                        Needs fix
                       </span>
                     )}
                   </div>
 
                   {video.subtitle && (
-                    <p className="mt-2.5 line-clamp-2 text-sm text-slate-400">
+                    <p className="mt-2 line-clamp-2 text-sm text-slate-400">
                       {video.subtitle}
                     </p>
                   )}
@@ -217,98 +230,76 @@ export function HomeClient({
                     </p>
                   )}
 
-                  <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                  <div className="mt-4 flex items-center gap-4 text-xs text-slate-400">
                     <span className="inline-flex items-center gap-1.5">
                       <Layers className="h-3.5 w-3.5 text-slate-500" />
                       {video.sceneCount} scenes
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <Clock className="h-3.5 w-3.5 text-slate-500" />
-                      {formatDuration(video.totalDurationSec)}
+                      ~{formatDuration(video.totalDurationSec)}
                     </span>
-                    {video.warningCount > 0 && (
-                      <span className="inline-flex items-center gap-1 text-amber-300">
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                        {video.warningCount} warning
-                        {video.warningCount === 1 ? "" : "s"}
-                      </span>
-                    )}
                   </div>
                 </div>
 
-                <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#1d2922]/70 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => openDualWindow(video.slug)}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-[#4ade80] px-3.5 py-2 text-sm font-semibold text-[#050806] transition hover:bg-[#34e89e]"
-                  >
-                    <MonitorPlay className="h-4 w-4" />
-                    Dual-Window Present
-                  </button>
-                  <Link
-                    href={`/present/${video.slug}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#1d2922] bg-[#111915] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
-                  >
-                    Stage
-                  </Link>
-                  <Link
-                    href={`/presenter/${video.slug}`}
-                    target="_blank"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#1d2922] bg-[#111915] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
-                  >
-                    <NotebookPen className="h-3.5 w-3.5" />
-                    Notes
-                    <ExternalLink className="h-3 w-3 text-slate-500" />
-                  </Link>
+                <div className="mt-6 flex flex-col gap-2 border-t border-[#1d2922]/70 pt-4">
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={`/present/${video.slug}`}
+                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-[#4ade80] px-4 py-2.5 text-sm font-semibold text-[#050806] transition hover:bg-[#34e89e]"
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      Open Board
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => openWithNotes(video.slug)}
+                      title="Opens the chalkboard plus a private popup window with your talking points"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#1d2922] bg-[#111915] px-3.5 py-2.5 text-xs font-medium text-slate-200 transition hover:border-[#2e4438]"
+                    >
+                      <NotebookPen className="h-3.5 w-3.5 text-[#5b8cff]" />
+                      + Speaker Notes
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between px-0.5 text-[11px] text-slate-500">
+                    <span className="inline-flex items-center gap-1">
+                      <EyeOff className="h-3 w-3" />
+                      Notes stay private when you record only the board window
+                    </span>
+                    <Link
+                      href={`/presenter/${video.slug}`}
+                      target="_blank"
+                      className="text-slate-400 underline decoration-slate-700 hover:text-slate-200"
+                    >
+                      Notes only
+                    </Link>
+                  </div>
                 </div>
               </div>
             ))}
           </div>
         )}
 
-        <section className="mt-10 grid gap-4 md:grid-cols-2">
-          <div className="rounded-xl border border-[#1d2922] bg-[#0b100d]/80 p-5">
-            <h3 className="text-sm font-semibold text-[#f4f7f5]">
-              OBS Clean Chalk Recording
-            </h3>
-            <ul className="mt-2.5 space-y-1.5 text-xs leading-relaxed text-slate-400">
-              <li>
-                1. Launch <strong className="text-slate-200">Dual-Window Present</strong>{" "}
-                for the Stage + hidden Notes popup.
-              </li>
-              <li>
-                2. Capture only the Stage window with OBS{" "}
-                <strong className="text-slate-200">Window Capture</strong>.
-              </li>
-              <li>
-                3. Press <kbd className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-[#4ade80]">P</kbd>{" "}
-                for zero-chrome mode,{" "}
-                <kbd className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-[#4ade80]">←</kbd>{" "}
-                <kbd className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-[#4ade80]">→</kbd>{" "}
-                to glide between scenes, and{" "}
-                <kbd className="rounded bg-[#111915] px-1.5 py-0.5 font-mono text-[#4ade80]">A</kbd>{" "}
-                to replay the chalk draw-on animation.
-              </li>
-            </ul>
-          </div>
-
-          <div className="rounded-xl border border-[#1d2922] bg-[#0b100d]/80 p-5">
-            <div className="flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-[#4ade80]" />
-              <h3 className="text-sm font-semibold text-[#f4f7f5]">
-                Live MCP Agent Drawing
-              </h3>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-400">
-              Connect any MCP-compatible AI agent to{" "}
-              <code className="font-mono text-[#4ade80]">drawlel-mcp</code> and watch
-              chalk diagrams draw themselves live onto your open browser canvas.
+        {/* Quiet collapsible technical section for MCP / files */}
+        <details className="mt-10 rounded-xl border border-[#1d2922] bg-[#0b100d]/60 px-5 py-3.5 text-xs text-slate-400">
+          <summary className="cursor-pointer select-none font-medium text-slate-300 hover:text-[#f4f7f5]">
+            Advanced: Connect an AI agent (MCP) or locate board files
+          </summary>
+          <div className="mt-3 space-y-2 border-t border-[#1d2922]/70 pt-3">
+            <p>
+              Boards live locally in{" "}
+              <code className="font-mono text-[#4ade80]">videos/&lt;name&gt;/</code>{" "}
+              (<code className="font-mono text-slate-300">scenes.json</code> +{" "}
+              <code className="font-mono text-slate-300">board.drawlel.json</code>).
             </p>
-            <code className="mt-2.5 block rounded-lg border border-[#1d2922] bg-[#0a0e14] px-3 py-2 font-mono text-xs text-[#4ade80]">
+            <p>
+              Connect any MCP-compatible agent to draw live onto open boards:
+            </p>
+            <code className="block rounded-lg border border-[#1d2922] bg-[#050806] px-3 py-2 font-mono text-[#4ade80]">
               node mcp/server.mjs
             </code>
           </div>
-        </section>
+        </details>
       </main>
 
       {showCreate && (
@@ -316,7 +307,7 @@ export function HomeClient({
           <div className="w-full max-w-md rounded-xl border border-[#1d2922] bg-[#0b100d] p-6">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-[#f4f7f5]">
-                Create New Chalk Board
+                New Board
               </h3>
               <button
                 type="button"
@@ -330,28 +321,15 @@ export function HomeClient({
             <form onSubmit={handleCreate} className="mt-4 space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                  Video Title
+                  What is this video about?
                 </label>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="How Vector Search Actually Works"
-                  className="w-full rounded-lg border border-[#1d2922] bg-[#050806] px-3 py-2 text-sm text-[#f4f7f5] placeholder-slate-600 focus:border-sky-400 focus:outline-none"
+                  className="w-full rounded-lg border border-[#1d2922] bg-[#050806] px-3 py-2.5 text-sm text-[#f4f7f5] placeholder-slate-600 focus:border-[#4ade80] focus:outline-none"
                   autoFocus
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                  Folder Slug <span className="text-slate-500">(optional)</span>
-                </label>
-                <input
-                  type="text"
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                  placeholder="vector-search-explained"
-                  className="w-full rounded-lg border border-[#1d2922] bg-[#050806] px-3 py-2 font-mono text-sm text-[#f4f7f5] placeholder-slate-600 focus:border-sky-400 focus:outline-none"
                 />
               </div>
 
