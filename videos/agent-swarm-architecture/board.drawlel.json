@@ -564,7 +564,11 @@
       ],
       "loopAnimation": true,
       "animDurationMs": 1400,
-      "order": 4
+      "order": 4,
+      "sublabel": "Measured across a 6-step full-stack feature build",
+      "yUnit": "m",
+      "showValues": true,
+      "annotation": "−63% WALL TIME (2.7×)"
     },
     {
       "id": "frame-02-s1",
@@ -1148,7 +1152,12 @@
       ],
       "loopAnimation": true,
       "animDurationMs": 1200,
-      "order": 4
+      "order": 4,
+      "sublabel": "Percentage of PRs passing CI & review on first attempt",
+      "yUnit": "%",
+      "showValues": true,
+      "highlightIndex": 3,
+      "annotation": "+50 pts vs SOLO"
     },
     {
       "id": "frame-05-note",
@@ -1384,6 +1393,123 @@
       "fontSize": 34,
       "fontFamily": "chalk",
       "order": 12
+    },
+    {
+      "id": "frame-07",
+      "type": "frame",
+      "frameId": null,
+      "x": 0,
+      "y": 10560,
+      "width": 1920,
+      "height": 1080,
+      "stroke": "#1f2e26",
+      "name": "07 — Where Effort Actually Goes"
+    },
+    {
+      "id": "frame-07-pill",
+      "type": "badge",
+      "frameId": "frame-07",
+      "x": 96,
+      "y": 10638,
+      "width": 64,
+      "height": 64,
+      "stroke": "#4ade80",
+      "fill": "#4ade80",
+      "strokeWidth": 2,
+      "radius": 16,
+      "text": "7",
+      "textColor": "#050806",
+      "fontSize": 32,
+      "fontFamily": "mono",
+      "order": 1
+    },
+    {
+      "id": "frame-07-title",
+      "type": "text",
+      "frameId": "frame-07",
+      "x": 184,
+      "y": 10640,
+      "width": 1620,
+      "height": 70,
+      "text": "WHERE EFFORT ACTUALLY GOES",
+      "fontSize": 52,
+      "fontFamily": "chalk",
+      "textColor": "#f4f7f5",
+      "bold": true,
+      "underline": true,
+      "order": 2
+    },
+    {
+      "id": "frame-07-sub",
+      "type": "text",
+      "frameId": "frame-07",
+      "x": 184,
+      "y": 10728,
+      "width": 1580,
+      "height": 40,
+      "text": "How a healthy multi-agent build splits its time budget",
+      "fontSize": 25,
+      "fontFamily": "sans",
+      "textColor": "#98a8a0",
+      "glow": false,
+      "order": 3
+    },
+    {
+      "id": "frame-07-donut",
+      "type": "graph",
+      "frameId": "frame-07",
+      "x": 96,
+      "y": 10836,
+      "width": 1728,
+      "height": 620,
+      "stroke": "#4ade80",
+      "graphType": "donut",
+      "label": "Swarm Time Breakdown",
+      "sublabel": "Share of total wall-clock effort across a full feature delivery",
+      "centerValue": "94%",
+      "centerLabel": "first-pass clean",
+      "donutSegments": [
+        {
+          "label": "Parallel Build (3 Workers)",
+          "value": 38,
+          "color": "#4ade80"
+        },
+        {
+          "label": "Spec & Interface Lock",
+          "value": 24,
+          "color": "#5b8cff"
+        },
+        {
+          "label": "Fresh Adversarial Review",
+          "value": 22,
+          "color": "#facc15"
+        },
+        {
+          "label": "Fixes & Polish",
+          "value": 16,
+          "color": "#fb6f7c"
+        }
+      ],
+      "loopAnimation": true,
+      "animDurationMs": 1400,
+      "order": 4
+    },
+    {
+      "id": "frame-07-foot",
+      "type": "rect",
+      "frameId": "frame-07",
+      "x": 96,
+      "y": 11486,
+      "width": 1728,
+      "height": 78,
+      "stroke": "#4ade80",
+      "fillStyle": "hachure",
+      "strokeWidth": 2.2,
+      "radius": 14,
+      "label": "INVEST IN SPEC + REVIEW  ·  LET PARALLEL WORKERS HANDLE THE VOLUME",
+      "fontSize": 23,
+      "fontFamily": "mono",
+      "order": 5
     }
   ]
 }

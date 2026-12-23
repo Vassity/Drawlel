@@ -31,6 +31,12 @@ const SHOTS = [
     file: "showcase-swarm-bars-graphite.png",
   },
   {
+    slug: "agent-swarm-architecture",
+    scene: 7,
+    theme: "obsidian",
+    file: "showcase-swarm-donut-obsidian.png",
+  },
+  {
     slug: "sample-llm-inference",
     scene: 1,
     theme: "obsidian",

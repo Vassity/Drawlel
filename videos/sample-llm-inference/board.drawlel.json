@@ -638,7 +638,11 @@
           ]
         }
       ],
-      "order": 12
+      "order": 12,
+      "sublabel": "H100 Tensor Core occupancy across serving modes",
+      "yUnit": "%",
+      "showValues": true,
+      "highlightIndex": 0
     },
     {
       "id": "frame-02-bar",
@@ -982,7 +986,11 @@
           ]
         }
       ],
-      "order": 4
+      "order": 4,
+      "sublabel": "Relative attention FLOPs per generated token as chat grows",
+      "yUnit": "×",
+      "showValues": true,
+      "annotation": "3.4× LESS COMPUTE @ 32k"
     },
     {
       "id": "frame-04-c1",

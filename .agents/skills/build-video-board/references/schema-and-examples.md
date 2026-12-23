@@ -55,7 +55,7 @@
 | `arrow` | `points: [[x,y], ...]`, `curved?`, `animated?`, `edgeLabel?`, `head: "arrow" \| "dot" \| "none"`, `dashed?` |
 | `line` | `points`, `dashed?`, `strokeWidth` |
 | `bar` | `ratio: 0..1`, `stroke`, `label`, `textColor`, `fontSize` |
-| `graph` | `graphType: "line" \| "area" \| "bars"`, `label`, `graphLabels`, `graphSeries: [{ name, color, values }]` |
+| `graph` | `graphType: "line" \| "area" \| "bars" \| "donut"`, `label`, `sublabel?`, `yUnit?`, `showValues?`, `highlightIndex?`, `annotation?`, `graphLabels`, `graphSeries`, `donutSegments?`, `centerValue?`, `centerLabel?` |
 | `stroke` | Freehand chalk path (`points`, `stroke`, `strokeWidth`, `highlighter?`) |
 
 All elements support: `order` (draw-on reveal order), `opacity`, `loopAnimation: true`, `animDurationMs` (`520` fast, `950` normal, `1800` slow).

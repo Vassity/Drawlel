@@ -142,6 +142,29 @@
         }
       ],
       "visualCue": "Press P and replay animation (A) for a clean outro shot"
+    },
+    {
+      "id": "scene-07-allocation",
+      "frameId": "frame-07",
+      "title": "Where Effort Actually Goes",
+      "durationSec": 40,
+      "hookLine": "Most teams think coding takes all the time — planning and review decide whether you ship cleanly.",
+      "talkingPoints": [
+        "Parallel implementation shrinks to just over a third of total effort",
+        "Spec clarity plus fresh review carry the real leverage",
+        "Highlight the 94% clean merge result in the center"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Build slice",
+          "value": "38%"
+        },
+        {
+          "label": "Review gate",
+          "value": "22%"
+        }
+      ],
+      "visualCue": "Click Play on the donut ring as you name each slice"
     }
   ]
 }

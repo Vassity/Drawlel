@@ -80,8 +80,8 @@ Every image below was rendered directly by Drawlel's live Canvas2D engine (`npm 
       <p align="center"><sub><strong>Light Mode Sketchpad</strong> — Warm Paper Auto-Ink Theme</sub></p>
     </td>
     <td width="50%">
-      <img src="docs/assets/drawlel-social-preview.png" alt="Drawlel brand overview banner" />
-      <p align="center"><sub><strong>Brand Card</strong> — Ready for GitHub Social Preview</sub></p>
+      <img src="docs/assets/showcase-swarm-donut-obsidian.png" alt="Swarm time breakdown radial donut chart in Obsidian theme" />
+      <p align="center"><sub><strong>Radial Donut Chart</strong> — Time Allocation &amp; Legend Pills (Obsidian)</sub></p>
     </td>
   </tr>
 </table>

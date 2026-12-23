@@ -564,6 +564,42 @@ function elementDrawProgress(
   return easeOutCubic(Math.max(0, Math.min(1, raw)));
 }
 
+function formatChartNum(val: number, unit = ""): string {
+  const rounded =
+    Math.abs(val) >= 100
+      ? Math.round(val).toString()
+      : Math.abs(val) >= 10
+        ? (Math.round(val * 10) / 10).toString()
+        : (Math.round(val * 10) / 10).toString();
+  return unit ? `${rounded}${unit}` : rounded;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  if (clean.length === 3) {
+    const r = Number.parseInt(clean[0] + clean[0], 16);
+    const g = Number.parseInt(clean[1] + clean[1], 16);
+    const b = Number.parseInt(clean[2] + clean[2], 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  if (clean.length === 6) {
+    const r = Number.parseInt(clean.slice(0, 2), 16);
+    const g = Number.parseInt(clean.slice(2, 4), 16);
+    const b = Number.parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return `rgba(74, 222, 128, ${alpha})`;
+}
+
+function niceMaxValue(rawMax: number): number {
+  if (rawMax <= 0) return 10;
+  if (rawMax <= 10) return Math.ceil(rawMax);
+  if (rawMax <= 50) return Math.ceil(rawMax / 10) * 10;
+  if (rawMax <= 100) return Math.ceil(rawMax / 20) * 20;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawMax)));
+  return Math.ceil(rawMax / (mag / 2)) * (mag / 2);
+}
+
 function drawGraph(
   ctx: CanvasRenderingContext2D,
   el: DrawlelElement,
@@ -571,21 +607,19 @@ function drawGraph(
   seed: number,
   isLight = false
 ) {
-  const padL = 72;
-  const padR = 36;
-  const padT = 64;
-  const padB = 56;
-  const gx = el.x + padL;
-  const gy = el.y + padT;
-  const gw = Math.max(40, el.width - padL - padR);
-  const gh = Math.max(40, el.height - padT - padB);
-  const axisColor = "#64746c";
+  const accent = el.stroke ?? "#4ade80";
+  const textPrimary = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
+  const textMuted = isLight ? "#57534e" : "#98a8a0";
+  const cardBg = isLight ? "rgba(255, 255, 255, 0.96)" : "rgba(8, 12, 10, 0.94)";
+  const axisColor = isLight ? "#78716c" : "#56685f";
+  const unit = el.yUnit ?? "";
+  const showValues = el.showValues !== false;
 
-  // Subtle card frame with diagonal hachure backdrop
+  // Outer card frame with subtle diagonal hachure & crisp border
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(el.x, el.y, el.width, el.height, el.radius ?? 18);
-  ctx.fillStyle = isLight ? "rgba(255, 255, 255, 0.94)" : "rgba(8, 12, 10, 0.9)";
+  ctx.roundRect(el.x, el.y, el.width, el.height, el.radius ?? 20);
+  ctx.fillStyle = cardBg;
   ctx.fill();
   ctx.clip();
   drawChalkHachureFill(
@@ -594,105 +628,378 @@ function drawGraph(
     el.y,
     el.width,
     el.height,
-    el.stroke ?? "#4ade80",
-    0.055,
+    accent,
+    isLight ? 0.045 : 0.06,
     seed,
     false,
-    20
+    22
   );
+  // Subtle top accent hairline shimmer
+  const topGrad = ctx.createLinearGradient(el.x, el.y, el.x + el.width, el.y);
+  topGrad.addColorStop(0, hexToRgba(accent, 0));
+  topGrad.addColorStop(0.5, hexToRgba(accent, isLight ? 0.35 : 0.55));
+  topGrad.addColorStop(1, hexToRgba(accent, 0));
+  ctx.fillStyle = topGrad;
+  ctx.fillRect(el.x, el.y, el.width, 4);
   ctx.restore();
 
   const framePts = buildChalkPath(
-    roundedRectPoints(el.x, el.y, el.width, el.height, el.radius ?? 18),
+    roundedRectPoints(el.x, el.y, el.width, el.height, el.radius ?? 20),
     seed,
     1.1,
-    26
+    28
   );
   strokeChalkPolyline(
     ctx,
     slicePolylineByProgress(framePts, progress).pts,
-    el.stroke ?? "#4ade80",
-    2.4,
-    0.9,
+    accent,
+    2.6,
+    0.92,
     seed
   );
 
-  // Title
+  // Header: Title + optional subtitle
+  const headerBottomY = el.sublabel ? el.y + 84 : el.y + 62;
   if (el.label) {
     ctx.save();
     ctx.globalAlpha = progress;
-    ctx.fillStyle = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
-    ctx.font = getFontCss("chalk", 24, true);
+    ctx.fillStyle = textPrimary;
+    ctx.font = getFontCss("chalk", 26, true);
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText(el.label, el.x + 28, el.y + 18);
+    ctx.fillText(el.label, el.x + 32, el.y + 20);
+    if (el.sublabel) {
+      ctx.fillStyle = textMuted;
+      ctx.font = getFontCss("sans", 16, false);
+      ctx.fillText(el.sublabel, el.x + 32, el.y + 54);
+    }
     ctx.restore();
   }
 
-  // Sketchy grid lines
-  ctx.save();
-  ctx.strokeStyle = "rgba(148, 168, 158, 0.14)";
-  ctx.lineWidth = 1.2;
-  ctx.setLineDash([6, 8]);
-  for (let i = 1; i <= 3; i++) {
-    const yy = gy + (gh * i) / 4;
+  // ── DONUT / RADIAL RING CHART ──────────────────────────────────────────
+  if (el.graphType === "donut") {
+    const segs = el.donutSegments ?? [];
+    const total = Math.max(
+      1,
+      segs.reduce((acc, s) => acc + Math.max(0, s.value), 0)
+    );
+    const hasLegend = el.width >= 480;
+    const radius = Math.min(
+      (el.height - (headerBottomY - el.y) - 64) * 0.46,
+      (hasLegend ? el.width * 0.34 : el.width * 0.42)
+    );
+    const cx = el.x + (hasLegend ? el.width * 0.32 : el.width * 0.5);
+    const cy = headerBottomY + (el.height - (headerBottomY - el.y) - 24) * 0.5;
+    const ringW = Math.max(24, radius * 0.32);
+
+    // Background track ring
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(gx, yy);
-    ctx.lineTo(gx + gw, yy);
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = isLight ? "rgba(24, 24, 27, 0.08)" : "rgba(148, 168, 158, 0.14)";
+    ctx.lineWidth = ringW;
+    ctx.stroke();
+    ctx.restore();
+
+    let angle = -Math.PI / 2;
+    const maxAngle = -Math.PI / 2 + Math.PI * 2 * progress;
+    const gap = segs.length > 1 ? 0.055 : 0;
+
+    segs.forEach((seg, i) => {
+      const span = (Math.max(0, seg.value) / total) * Math.PI * 2;
+      const start = angle + gap / 2;
+      const end = Math.min(maxAngle, angle + span - gap / 2);
+      if (end > start) {
+        const segColor = isLight ? adaptColorForTheme(seg.color, true) : seg.color;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, start, end);
+        ctx.strokeStyle = segColor;
+        ctx.lineWidth = ringW;
+        ctx.lineCap = "round";
+        ctx.globalAlpha = 0.25;
+        ctx.shadowColor = segColor;
+        ctx.shadowBlur = isLight ? 0 : 18;
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 0.94;
+        ctx.strokeStyle = segColor;
+        ctx.lineWidth = ringW * 0.72;
+        ctx.stroke();
+        ctx.restore();
+      }
+      angle += span;
+      void i;
+    });
+
+    // Center hero stat
+    ctx.save();
+    ctx.globalAlpha = progress;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (el.centerValue) {
+      ctx.fillStyle = textPrimary;
+      ctx.font = getFontCss("mono", Math.round(radius * 0.42), true);
+      ctx.fillText(el.centerValue, cx, el.centerLabel ? cy - 10 : cy);
+    }
+    if (el.centerLabel) {
+      ctx.fillStyle = textMuted;
+      ctx.font = getFontCss("sans", Math.max(14, Math.round(radius * 0.14)), false);
+      ctx.fillText(el.centerLabel, cx, cy + radius * 0.24);
+    }
+    ctx.restore();
+
+    // Right legend rows with value pills
+    if (hasLegend && segs.length > 0) {
+      const lx = el.x + el.width * 0.58;
+      const rowH = Math.min(54, (el.height - (headerBottomY - el.y) - 48) / segs.length);
+      const startY = cy - (segs.length * rowH) / 2;
+
+      segs.forEach((seg, i) => {
+        const segColor = isLight ? adaptColorForTheme(seg.color, true) : seg.color;
+        const ry = startY + i * rowH + rowH / 2;
+        const pct = Math.round((Math.max(0, seg.value) / total) * 100);
+        ctx.save();
+        ctx.globalAlpha = progress;
+        ctx.fillStyle = segColor;
+        ctx.beginPath();
+        ctx.arc(lx, ry, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = textPrimary;
+        ctx.font = getFontCss("sans", 20, true);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(seg.label, lx + 20, ry);
+
+        const pillText = `${pct}%`;
+        ctx.font = getFontCss("mono", 17, true);
+        const pw = ctx.measureText(pillText).width + 20;
+        const px = el.x + el.width - 36 - pw;
+        ctx.fillStyle = hexToRgba(segColor, isLight ? 0.12 : 0.14);
+        ctx.strokeStyle = hexToRgba(segColor, 0.55);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(px, ry - 15, pw, 30, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = segColor;
+        ctx.textAlign = "center";
+        ctx.fillText(pillText, px + pw / 2, ry + 0.5);
+        ctx.restore();
+      });
+    }
+    return;
+  }
+
+  // ── CARTESIAN GRAPHS (LINE / AREA / BARS) ──────────────────────────────
+  const padL = 86;
+  const padR = 44;
+  const padT = headerBottomY - el.y + 32;
+  const padB = el.xLabel ? 78 : 60;
+  const gx = el.x + padL;
+  const gy = el.y + padT;
+  const gw = Math.max(60, el.width - padL - padR);
+  const gh = Math.max(60, el.height - padT - padB);
+
+  const seriesList = el.graphSeries ?? [];
+  const allVals = seriesList.flatMap((s) => s.values);
+  const rawMax = Math.max(1, ...allVals);
+  const maxVal = unit === "%" && rawMax <= 100 ? 100 : niceMaxValue(rawMax);
+
+  // Auto-measured non-overlapping pill legend at top-right
+  if (seriesList.some((s) => s.name)) {
+    ctx.save();
+    ctx.globalAlpha = progress;
+    ctx.font = getFontCss("mono", 15, true);
+    let cursorRight = el.x + el.width - 28;
+    for (let sIdx = seriesList.length - 1; sIdx >= 0; sIdx--) {
+      const s = seriesList[sIdx];
+      if (!s.name) continue;
+      const sc = isLight ? adaptColorForTheme(s.color, true) : s.color;
+      const tw = ctx.measureText(s.name).width;
+      const pillW = tw + 34;
+      const px = cursorRight - pillW;
+      const py = el.y + 20;
+      ctx.fillStyle = hexToRgba(sc, isLight ? 0.1 : 0.13);
+      ctx.strokeStyle = hexToRgba(sc, 0.55);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pillW, 30, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = sc;
+      ctx.beginPath();
+      ctx.arc(px + 13, py + 15, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(s.name, px + 24, py + 15.5);
+      cursorRight = px - 10;
+    }
+    ctx.restore();
+  }
+
+  // Horizontal dashed gridlines + numeric Y-axis scale ticks (0, 25%, 50%, 75%, 100%)
+  const ticks = 4;
+  ctx.save();
+  for (let i = 0; i <= ticks; i++) {
+    const frac = i / ticks;
+    const yy = gy + gh - gh * frac;
+    const val = maxVal * frac;
+
+    if (i > 0) {
+      ctx.strokeStyle = isLight
+        ? "rgba(24, 24, 27, 0.09)"
+        : "rgba(152, 168, 160, 0.14)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 7]);
+      ctx.beginPath();
+      ctx.moveTo(gx, yy);
+      ctx.lineTo(gx + gw, yy);
+      ctx.stroke();
+    }
+
+    ctx.setLineDash([]);
+    ctx.fillStyle = textMuted;
+    ctx.font = getFontCss("mono", 14, false);
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillText(formatChartNum(val, unit), gx - 14, yy);
+
+    // tiny tick notch
+    ctx.strokeStyle = axisColor;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(gx - 6, yy);
+    ctx.lineTo(gx, yy);
     ctx.stroke();
   }
   ctx.restore();
 
   // Axes
   const xAxis = buildChalkPath([[gx, gy + gh], [gx + gw, gy + gh]], seed + 3, 0.8);
-  const yAxis = buildChalkPath([[gx, gy + gh], [gx, gy]], seed + 5, 0.8);
-  strokeChalkPolyline(ctx, xAxis, axisColor, 2.2, 0.85, seed + 3);
-  strokeChalkPolyline(ctx, yAxis, axisColor, 2.2, 0.85, seed + 5);
-
-  const seriesList = el.graphSeries ?? [];
-  const allVals = seriesList.flatMap((s) => s.values);
-  const maxVal = Math.max(1, ...allVals);
+  const yAxis = buildChalkPath([[gx, gy + gh], [gx, gy - 6]], seed + 5, 0.8);
+  strokeChalkPolyline(ctx, xAxis, axisColor, 2.2, 0.9, seed + 3);
+  strokeChalkPolyline(ctx, yAxis, axisColor, 2.2, 0.9, seed + 5);
 
   if (el.graphType === "bars" && seriesList.length > 0) {
     const count = Math.max(1, seriesList[0].values.length);
     const groupW = gw / count;
-    const barW = Math.min(48, (groupW * 0.72) / seriesList.length);
+    const barW = Math.min(82, (groupW * 0.66) / seriesList.length);
+    const peakIdx =
+      el.highlightIndex ??
+      seriesList[0].values.reduce(
+        (best, v, idx, arr) => (v > arr[best] ? idx : best),
+        0
+      );
 
     seriesList.forEach((series, sIdx) => {
+      const sc = isLight ? adaptColorForTheme(series.color, true) : series.color;
       series.values.forEach((val, i) => {
-        const bh = (val / maxVal) * gh * 0.9 * progress;
+        const displayVal = val * progress;
+        const bh = Math.max(3, (val / maxVal) * gh * progress);
         const bx =
           gx +
           i * groupW +
           (groupW - barW * seriesList.length) / 2 +
           sIdx * barW;
         const by = gy + gh - bh;
+        const isPeak = sIdx === 0 && i === peakIdx && series.values.length >= 2;
+        const radius = Math.min(10, barW * 0.2);
+
+        // Dual fill: rich vertical gradient wash + crisp diagonal chalk hachure
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(bx + 2, by, Math.max(4, barW - 4), Math.max(2, bh), 4);
-        ctx.fillStyle = "rgba(5, 8, 6, 0.85)";
+        ctx.roundRect(bx + 2, by, Math.max(6, barW - 4), bh, [radius, radius, 2, 2]);
+        ctx.fillStyle = isLight ? "#ffffff" : "#070b08";
         ctx.fill();
         ctx.clip();
-        drawChalkHachureFill(ctx, bx, by, barW, bh, series.color, 0.42, seed + i * 17 + sIdx, false, 8);
-        ctx.restore();
-        const bPts = buildChalkPath(
-          roundedRectPoints(bx + 2, by, Math.max(4, barW - 4), Math.max(2, bh), 4),
-          seed + i * 11,
-          0.6,
-          18
+
+        const barGrad = ctx.createLinearGradient(0, by, 0, gy + gh);
+        barGrad.addColorStop(0, hexToRgba(sc, isPeak ? 0.36 : 0.22));
+        barGrad.addColorStop(1, hexToRgba(sc, 0.04));
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(bx, by, barW, bh);
+
+        drawChalkHachureFill(
+          ctx,
+          bx,
+          by,
+          barW,
+          bh,
+          sc,
+          isPeak ? 0.52 : 0.36,
+          seed + i * 17 + sIdx,
+          false,
+          9
         );
-        strokeChalkPolyline(ctx, bPts, series.color, 2.2, 0.95, seed + i * 11);
+        ctx.restore();
+
+        // Glow outline on peak bar
+        if (isPeak && !isLight) {
+          ctx.save();
+          ctx.shadowColor = sc;
+          ctx.shadowBlur = 18;
+          ctx.strokeStyle = hexToRgba(sc, 0.55);
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.roundRect(bx + 2, by, Math.max(6, barW - 4), bh, [radius, radius, 2, 2]);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const bPts = buildChalkPath(
+          roundedRectPoints(bx + 2, by, Math.max(6, barW - 4), bh, radius),
+          seed + i * 11,
+          0.65,
+          20
+        );
+        strokeChalkPolyline(ctx, bPts, sc, isPeak ? 3 : 2.3, 0.96, seed + i * 11);
+
+        // Live animated numeric value pill right above each bar
+        if (showValues && progress > 0.08) {
+          const vText = formatChartNum(displayVal, unit);
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, progress * 1.4);
+          ctx.font = getFontCss("mono", isPeak ? 20 : 17, true);
+          const vcx = bx + barW / 2;
+          const vy = by - 14;
+          if (isPeak) {
+            const pw = ctx.measureText(vText).width + 18;
+            ctx.fillStyle = sc;
+            ctx.beginPath();
+            ctx.roundRect(vcx - pw / 2, vy - 20, pw, 28, 8);
+            ctx.fill();
+            ctx.fillStyle = isLight ? "#ffffff" : "#050806";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(vText, vcx, vy - 5.5);
+          } else {
+            ctx.fillStyle = textPrimary;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "bottom";
+            ctx.fillText(vText, vcx, vy);
+          }
+          ctx.restore();
+        }
       });
     });
   } else {
+    // ── LINE & AREA GRAPH ────────────────────────────────────────────────
     seriesList.forEach((series, sIdx) => {
       const vals = series.values;
       if (vals.length < 2) return;
+      const sc = isLight ? adaptColorForTheme(series.color, true) : series.color;
       const pts: Array<[number, number]> = vals.map((v, i) => [
         gx + (gw * i) / (vals.length - 1),
-        gy + gh - (v / maxVal) * gh * 0.9,
+        gy + gh - (v / maxVal) * gh,
       ]);
-      const smooth = smoothSplinePoints(pts, 10);
+      const smooth = smoothSplinePoints(pts, 12);
       const sliced = slicePolylineByProgress(smooth, progress);
 
       if (el.graphType === "area" && sliced.pts.length >= 2) {
@@ -704,34 +1011,113 @@ function drawGraph(
         ctx.lineTo(last[0], gy + gh);
         ctx.closePath();
         ctx.clip();
-        drawChalkHachureFill(ctx, gx, gy, gw, gh, series.color, 0.16, seed + sIdx * 23, false, 14);
+
+        const areaGrad = ctx.createLinearGradient(0, gy, 0, gy + gh);
+        areaGrad.addColorStop(0, hexToRgba(sc, isLight ? 0.22 : 0.28));
+        areaGrad.addColorStop(1, hexToRgba(sc, 0.01));
+        ctx.fillStyle = areaGrad;
+        ctx.fillRect(gx, gy, gw, gh);
+
+        drawChalkHachureFill(ctx, gx, gy, gw, gh, sc, isLight ? 0.12 : 0.16, seed + sIdx * 23, false, 14);
         ctx.restore();
       }
 
-      const chalkLine = buildChalkPath(sliced.pts, seed + sIdx * 31, 0.7, 20);
-      strokeChalkPolyline(ctx, chalkLine, series.color, 3.6, 0.96, seed + sIdx * 31);
+      const chalkLine = buildChalkPath(sliced.pts, seed + sIdx * 31, 0.7, 22);
+      strokeChalkPolyline(ctx, chalkLine, sc, 3.8, 0.98, seed + sIdx * 31);
 
-      // Legend pill at top-right
-      if (series.name) {
+      // Data point glowing rings + end-point callout pill & dashed vertical drop line
+      pts.forEach(([px, py], i) => {
+        const nodeThreshold = i / (pts.length - 1);
+        if (progress < nodeThreshold - 0.02) return;
+        const isEnd = i === pts.length - 1;
+        const nodeAlpha = Math.min(1, (progress - (nodeThreshold - 0.04)) * 8);
+
+        if (isEnd && progress > 0.9) {
+          ctx.save();
+          ctx.strokeStyle = hexToRgba(sc, 0.35);
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 6]);
+          ctx.beginPath();
+          ctx.moveTo(px, py + 8);
+          ctx.lineTo(px, gy + gh);
+          ctx.stroke();
+          ctx.restore();
+        }
+
         ctx.save();
-        ctx.globalAlpha = progress;
-        ctx.font = getFontCss("mono", 16, true);
-        const lx = el.x + el.width - 28 - sIdx * 170;
-        ctx.fillStyle = series.color;
-        ctx.textAlign = "right";
-        ctx.textBaseline = "top";
-        ctx.fillText(`● ${series.name}`, lx, el.y + 22);
+        ctx.globalAlpha = nodeAlpha;
+        ctx.fillStyle = isLight ? "#ffffff" : "#050806";
+        ctx.strokeStyle = sc;
+        ctx.lineWidth = isEnd ? 3.2 : 2.4;
+        ctx.beginPath();
+        ctx.arc(px, py, isEnd ? 7 : 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Crisp endpoint value pill
+        if (showValues && isEnd) {
+          const valText = formatChartNum(vals[i], unit);
+          ctx.font = getFontCss("mono", 15, true);
+          const pw = ctx.measureText(valText).width + 16;
+          const pillX = Math.min(el.x + el.width - pw - 12, px - pw / 2);
+          const pillY = Math.max(gy - 10, py - 38);
+          ctx.fillStyle = sc;
+          ctx.beginPath();
+          ctx.roundRect(pillX, pillY, pw, 25, 7);
+          ctx.fill();
+          ctx.fillStyle = isLight ? "#ffffff" : "#050806";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(valText, pillX + pw / 2, pillY + 13);
+        }
+        ctx.restore();
+      });
+
+      // Glowing drawing stylus tip while curve animates in!
+      if (progress > 0.03 && progress < 0.97) {
+        const [tx, ty] = sliced.endPoint;
+        const glow = ctx.createRadialGradient(tx, ty, 1, tx, ty, 18);
+        glow.addColorStop(0, "#ffffff");
+        glow.addColorStop(0.35, sc);
+        glow.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.save();
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 18, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
     });
   }
 
-  // X Labels
+  // Optional floating annotation highlight pill (e.g., "2.7× FASTER GAP")
+  if (el.annotation && progress > 0.7) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (progress - 0.65) * 3);
+    ctx.font = getFontCss("mono", 16, true);
+    const aw = ctx.measureText(el.annotation).width + 26;
+    const ax = gx + gw * 0.56 - aw / 2;
+    const ay = gy + gh * 0.42;
+    ctx.fillStyle = isLight ? "#18181b" : "#050806";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(ax, ay, aw, 34, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = isLight ? "#f4f7f5" : accent;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(el.annotation, ax + aw / 2, ay + 17.5);
+    ctx.restore();
+  }
+
+  // X Labels + tick notches
   if (el.graphLabels && el.graphLabels.length > 0) {
     ctx.save();
     ctx.globalAlpha = progress;
-    ctx.fillStyle = "#98a8a0";
-    ctx.font = getFontCss("mono", 16, false);
+    ctx.fillStyle = textMuted;
+    ctx.font = getFontCss("mono", 15, false);
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     const n = el.graphLabels.length;
@@ -740,6 +1126,12 @@ function drawGraph(
         el.graphType === "bars"
           ? gx + (gw * (i + 0.5)) / n
           : gx + (gw * i) / Math.max(1, n - 1);
+      ctx.strokeStyle = axisColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(lx, gy + gh);
+      ctx.lineTo(lx, gy + gh + 6);
+      ctx.stroke();
       ctx.fillText(lbl, lx, gy + gh + 14);
     });
     ctx.restore();
@@ -1081,29 +1473,68 @@ function drawElement(
 
     ctx.save();
     ctx.globalAlpha = baseAlpha;
-    ctx.fillStyle = el.trackFill ?? "rgba(20, 28, 24, 0.72)";
-    ctx.strokeStyle = "rgba(100, 120, 110, 0.35)";
-    ctx.lineWidth = 1.5;
+    ctx.fillStyle = isLight
+      ? "rgba(24, 24, 27, 0.05)"
+      : (el.trackFill ?? "rgba(14, 22, 18, 0.85)");
+    ctx.strokeStyle = isLight
+      ? "rgba(24, 24, 27, 0.16)"
+      : "rgba(100, 128, 114, 0.36)";
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.roundRect(el.x, el.y, el.width, el.height, r);
     ctx.fill();
     ctx.stroke();
+
+    // Subtle 25% / 50% / 75% scale ticks
+    ctx.strokeStyle = isLight
+      ? "rgba(24, 24, 27, 0.08)"
+      : "rgba(152, 168, 160, 0.16)";
+    ctx.lineWidth = 1.2;
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const tx = el.x + el.width * frac;
+      ctx.beginPath();
+      ctx.moveTo(tx, el.y + 6);
+      ctx.lineTo(tx, el.y + el.height - 6);
+      ctx.stroke();
+    }
 
     if (currentRatio > 0.005) {
       const bw = Math.max(12, el.width * currentRatio);
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(el.x, el.y, bw, el.height, r);
-      ctx.fillStyle = opts.isLight ? "#ffffff" : "#080d0a";
+      ctx.fillStyle = isLight ? "#ffffff" : "#070b08";
       ctx.fill();
       ctx.clip();
-      drawChalkHachureFill(ctx, el.x, el.y, bw, el.height, strokeColor, 0.36, seed, false, 10);
+      const grad = ctx.createLinearGradient(el.x, 0, el.x + bw, 0);
+      grad.addColorStop(0, hexToRgba(strokeColor, 0.08));
+      grad.addColorStop(1, hexToRgba(strokeColor, 0.34));
+      ctx.fillStyle = grad;
+      ctx.fillRect(el.x, el.y, bw, el.height);
+      drawChalkHachureFill(ctx, el.x, el.y, bw, el.height, strokeColor, 0.42, seed, false, 10);
       ctx.restore();
+
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = sw;
       ctx.beginPath();
       ctx.roundRect(el.x, el.y, bw, el.height, r);
       ctx.stroke();
+
+      // Luminous leading tip while sweeping
+      if (progress > 0.03 && progress < 0.97) {
+        const edgeGlow = ctx.createRadialGradient(
+          el.x + bw,
+          el.y + el.height / 2,
+          2,
+          el.x + bw,
+          el.y + el.height / 2,
+          el.height * 0.7
+        );
+        edgeGlow.addColorStop(0, hexToRgba(strokeColor, 0.85));
+        edgeGlow.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = edgeGlow;
+        ctx.fillRect(el.x + bw - el.height * 0.7, el.y - 6, el.height * 1.4, el.height + 12);
+      }
     }
 
     if (el.label) {
@@ -1113,6 +1544,16 @@ function drawElement(
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillText(el.label, el.x + 22, el.y + el.height / 2 + 0.5);
+    }
+
+    // Crisp right-aligned live percentage pill
+    if (!el.label?.includes("%")) {
+      const pctText = `${Math.round(currentRatio * 100)}%`;
+      ctx.fillStyle = strokeColor;
+      ctx.font = getFontCss("mono", Math.max(16, (el.fontSize ?? 22) - 2), true);
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(pctText, el.x + el.width - 18, el.y + el.height / 2 + 0.5);
     }
     ctx.restore();
     return;

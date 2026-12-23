@@ -115,7 +115,7 @@ export interface DrawlelElement {
   ratio?: number;
   trackFill?: string;
   // Chalk Graph / Chart
-  graphType?: "line" | "area" | "bars";
+  graphType?: "line" | "area" | "bars" | "donut";
   graphSeries?: Array<{
     name?: string;
     color: string;
@@ -124,6 +124,17 @@ export interface DrawlelElement {
   graphLabels?: string[];
   yLabel?: string;
   xLabel?: string;
+  yUnit?: string;
+  showValues?: boolean;
+  highlightIndex?: number;
+  annotation?: string;
+  centerValue?: string;
+  centerLabel?: string;
+  donutSegments?: Array<{
+    label: string;
+    value: number;
+    color: string;
+  }>;
 }
 
 export interface DrawlelBoardFile {
