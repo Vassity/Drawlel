@@ -29,6 +29,26 @@ export interface MarqueeRect {
   height: number;
 }
 
+export type TrailStyle = "comet" | "chalk-dust" | "ribbon" | "pulse";
+
+export interface TrailConfig {
+  enabled: boolean;
+  style: TrailStyle;
+  color: string;
+  thickness: number; // 0.5 .. 2.5
+  glow: number; // 0 .. 1
+  durationMs: number; // 350 .. 1600
+}
+
+export const DEFAULT_TRAIL_CONFIG: TrailConfig = {
+  enabled: true,
+  style: "comet",
+  color: "#fb6f7c",
+  thickness: 1,
+  glow: 0.65,
+  durationMs: 800,
+};
+
 export interface RenderOptions {
   camera: CameraState;
   viewportW: number;
@@ -43,6 +63,7 @@ export interface RenderOptions {
   selectedIds: Set<string>;
   marquee: MarqueeRect | null;
   laserTrail: LaserPoint[];
+  trailConfig: TrailConfig;
   dustMotes: DustMote[];
   showDust: boolean;
   grainPattern: CanvasPattern | null;
@@ -795,14 +816,87 @@ function drawElement(
 
     // Optional visual metaphor chalk icon inside left side of card!
     const hasIcon = Boolean(el.icon);
-    const iconSize = Math.min(62, el.height * 0.48, el.width * 0.22);
-    const iconPad = hasIcon ? iconSize + 28 : 0;
+    const iconSize = Math.min(62, el.height * 0.44, el.width * 0.2);
+    const iconPad = hasIcon ? iconSize + 30 : 0;
+
+    let computedTextY = el.y + el.height * 0.5;
+    let labelHeight = 0;
+
+    if (el.label) {
+      ctx.save();
+      ctx.globalAlpha = baseAlpha * Math.min(1, progress * 1.25);
+      ctx.fillStyle = el.textColor ?? "#f4f7f5";
+      const fSize = el.fontSize ?? 32;
+      ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? true);
+      const padX = Math.min(32, el.width * 0.08);
+      const textX = el.x + padX + (hasIcon ? iconPad * 0.92 : 0);
+      const textW = Math.max(40, el.width - padX * 2 - (hasIcon ? iconPad * 0.92 : 0));
+
+      // Pre-measure wrapped label line count so multi-line titles NEVER collide with sublabel!
+      const rawLines = el.label.split("\n");
+      let estLines = 0;
+      for (const para of rawLines) {
+        if (!para) {
+          estLines += 1;
+          continue;
+        }
+        const words = para.split(" ");
+        let cur = words[0] ?? "";
+        for (let i = 1; i < words.length; i++) {
+          const cand = `${cur} ${words[i]}`;
+          if (ctx.measureText(cand).width <= textW) cur = cand;
+          else {
+            estLines += 1;
+            cur = words[i];
+          }
+        }
+        estLines += 1;
+      }
+      const estLabelH = estLines * fSize * 1.28;
+      const subSize = Math.max(16, Math.round(fSize * 0.6));
+      const estSubH = el.sublabel
+        ? el.sublabel.split("\n").length * subSize * 1.28 + 14
+        : 0;
+      const totalBlockH = estLabelH + estSubH;
+      const hasBottomBadgeSpace = el.height >= 400;
+      const verticalBias = hasBottomBadgeSpace ? 0.36 : 0.5;
+      computedTextY = Math.max(
+        el.y + 24,
+        el.y + el.height * verticalBias - totalBlockH / 2
+      );
+
+      labelHeight = drawWrappedText(
+        ctx,
+        el.label,
+        textX,
+        computedTextY,
+        textW,
+        fSize,
+        el.align ?? (hasIcon ? "left" : "center")
+      );
+      if (el.sublabel) {
+        ctx.fillStyle = "#98a8a0";
+        ctx.font = getFontCss("sans", subSize, false);
+        drawWrappedText(
+          ctx,
+          el.sublabel,
+          textX,
+          computedTextY + labelHeight + 14,
+          textW,
+          subSize,
+          el.align ?? (hasIcon ? "left" : "center")
+        );
+      }
+      ctx.restore();
+    }
 
     if (el.icon && progress > 0.2) {
       const iconX = el.label
-        ? el.x + 30 + iconSize / 2
+        ? el.x + 32 + iconSize / 2
         : el.x + el.width / 2;
-      const iconY = el.y + el.height / 2;
+      const iconY = el.label
+        ? computedTextY + Math.max(iconSize / 2, labelHeight * 0.55)
+        : el.y + el.height / 2;
       drawChalkIcon(
         ctx,
         el.icon,
@@ -812,44 +906,6 @@ function drawElement(
         el.iconColor ?? strokeColor,
         baseAlpha * progress
       );
-    }
-
-    if (el.label) {
-      ctx.save();
-      ctx.globalAlpha = baseAlpha * Math.min(1, progress * 1.25);
-      ctx.fillStyle = el.textColor ?? "#f4f7f5";
-      const fSize = el.fontSize ?? 32;
-      ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? true);
-      const padX = Math.min(28, el.width * 0.08);
-      const textX = el.x + padX + (hasIcon ? iconPad * 0.92 : 0);
-      const textW = Math.max(40, el.width - padX * 2 - (hasIcon ? iconPad * 0.92 : 0));
-      const textY = el.sublabel
-        ? el.y + Math.max(18, el.height * 0.22)
-        : el.y + el.height * 0.5 - fSize * 0.62;
-      drawWrappedText(
-        ctx,
-        el.label,
-        textX,
-        textY,
-        textW,
-        fSize,
-        el.align ?? (hasIcon ? "left" : "center")
-      );
-      if (el.sublabel) {
-        ctx.fillStyle = "#98a8a0";
-        const subSize = Math.max(16, Math.round(fSize * 0.6));
-        ctx.font = getFontCss("sans", subSize, false);
-        drawWrappedText(
-          ctx,
-          el.sublabel,
-          textX,
-          textY + fSize * 1.32,
-          textW,
-          subSize,
-          el.align ?? (hasIcon ? "left" : "center")
-        );
-      }
-      ctx.restore();
     }
     return;
   }
@@ -1283,15 +1339,32 @@ export function renderDrawlelScene(
     const pad = 8;
 
     for (const sel of selected) {
-      const b = getElementBounds(sel);
       ctx.save();
+      // Arrows & lines show subtle endpoint dots instead of an ugly rectangle box!
+      if ((sel.type === "arrow" || sel.type === "line") && sel.points?.length) {
+        const first = sel.points[0];
+        const last = sel.points[sel.points.length - 1];
+        const r = 6 / z;
+        ctx.fillStyle = "#050806";
+        ctx.strokeStyle = "#4ade80";
+        ctx.lineWidth = 2 / z;
+        for (const [px, py] of [first, last]) {
+          ctx.beginPath();
+          ctx.arc(sel.x + px, sel.y + py, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+        continue;
+      }
+
+      const b = getElementBounds(sel);
       ctx.strokeStyle = "#4ade80";
       ctx.lineWidth = 1.8 / z;
       ctx.setLineDash([6 / z, 4 / z]);
       ctx.strokeRect(b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2);
       ctx.setLineDash([]);
 
-      // Show crisp corner resize handles when a single resizable shape is selected
       if (
         selected.length === 1 &&
         (sel.type === "rect" ||
@@ -1334,44 +1407,112 @@ export function renderDrawlelScene(
     ctx.restore();
   }
 
-  // Glowing laser pointer comet trail
-  if (opts.laserTrail.length >= 2) {
-    const cutoff = opts.nowMs - 850;
+  // Customizable Cursor Trail Studio (comet / chalk-dust / ribbon / pulse)
+  if (opts.laserTrail.length >= 1) {
+    const tc = opts.trailConfig;
+    const dur = Math.max(250, tc.durationMs);
+    const cutoff = opts.nowMs - dur;
     const recent = opts.laserTrail.filter((p) => p.time >= cutoff);
-    for (let i = 1; i < recent.length; i++) {
-      const p0 = recent[i - 1];
-      const p1 = recent[i];
-      const life = Math.max(0, 1 - (opts.nowMs - p1.time) / 850);
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.globalAlpha = life * 0.45;
-      ctx.strokeStyle = "#fb6f7c";
-      ctx.lineWidth = (13 * life) / Math.max(0.35, camera.zoom);
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
+    const invZ = 1 / Math.max(0.35, camera.zoom);
+    const thick = Math.max(0.4, Math.min(3, tc.thickness));
+    const glowAmt = Math.max(0, Math.min(1, tc.glow));
 
-      ctx.globalAlpha = life * 0.95;
-      ctx.strokeStyle = "#fff1f2";
-      ctx.lineWidth = (3.5 * life) / Math.max(0.35, camera.zoom);
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
-      ctx.restore();
+    if (tc.style === "chalk-dust") {
+      // Scattering sparkling chalk dust particles drifting off the cursor
+      for (let i = 0; i < recent.length; i++) {
+        const p = recent[i];
+        const age = (opts.nowMs - p.time) / dur;
+        const life = Math.max(0, 1 - age);
+        const seed = Math.floor(p.time) % 10000;
+        const rand = mulberry32(seed + i * 31);
+        for (let k = 0; k < 2; k++) {
+          const driftX = (rand() - 0.5) * 34 * age * invZ;
+          const driftY = (rand() - 0.5) * 34 * age * invZ;
+          const sz = (1.5 + rand() * 3.4) * life * thick * invZ;
+          ctx.save();
+          ctx.globalAlpha = life * (0.45 + 0.45 * glowAmt);
+          ctx.fillStyle = rand() > 0.35 ? tc.color : "#ffffff";
+          if (glowAmt > 0.15) {
+            ctx.shadowColor = tc.color;
+            ctx.shadowBlur = 14 * glowAmt;
+          }
+          ctx.beginPath();
+          ctx.arc(p.x + driftX, p.y + driftY, Math.max(0.6, sz), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    } else if (tc.style === "pulse") {
+      // Minimal glowing dot + soft expanding sonar ripple rings
+      const step = Math.max(1, Math.floor(recent.length / 5));
+      for (let i = 0; i < recent.length; i += step) {
+        const p = recent[i];
+        const age = (opts.nowMs - p.time) / dur;
+        const life = Math.max(0, 1 - age);
+        const rad = (8 + age * 46 * thick) * invZ;
+        ctx.save();
+        ctx.strokeStyle = tc.color;
+        ctx.lineWidth = (2.4 * life * thick) * invZ;
+        ctx.globalAlpha = life * (0.4 + 0.45 * glowAmt);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else {
+      // "comet" (sharp white core + glow) or "ribbon" (wide smooth neon wash)
+      const isRibbon = tc.style === "ribbon";
+      const outerW = (isRibbon ? 22 : 13) * thick;
+      const coreW = (isRibbon ? 6 : 3.4) * thick;
+      for (let i = 1; i < recent.length; i++) {
+        const p0 = recent[i - 1];
+        const p1 = recent[i];
+        const life = Math.max(0, 1 - (opts.nowMs - p1.time) / dur);
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.globalAlpha = life * (isRibbon ? 0.34 : 0.25 + 0.35 * glowAmt);
+        ctx.strokeStyle = tc.color;
+        ctx.lineWidth = outerW * life * invZ;
+        if (glowAmt > 0.2) {
+          ctx.shadowColor = tc.color;
+          ctx.shadowBlur = (isRibbon ? 22 : 14) * glowAmt;
+        }
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = life * (isRibbon ? 0.72 : 0.94);
+        ctx.strokeStyle = isRibbon ? tc.color : "#fffdfd";
+        ctx.lineWidth = coreW * life * invZ;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
+
+    // Crisp glowing cursor head dot
     const tip = recent[recent.length - 1];
     if (tip) {
-      const r = 11 / Math.max(0.35, camera.zoom);
-      const glow = ctx.createRadialGradient(tip.x, tip.y, 0.5, tip.x, tip.y, r * 2.2);
+      const r = (9 + thick * 3.5) * invZ;
+      const glow = ctx.createRadialGradient(
+        tip.x,
+        tip.y,
+        0.5,
+        tip.x,
+        tip.y,
+        r * (1.5 + glowAmt * 1.4)
+      );
       glow.addColorStop(0, "#ffffff");
-      glow.addColorStop(0.28, "#fb6f7c");
-      glow.addColorStop(1, "rgba(251, 111, 124, 0)");
+      glow.addColorStop(0.28, tc.color);
+      glow.addColorStop(1, "rgba(0,0,0,0)");
       ctx.save();
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(tip.x, tip.y, r * 2.2, 0, Math.PI * 2);
+      ctx.arc(tip.x, tip.y, r * (1.5 + glowAmt * 1.4), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }

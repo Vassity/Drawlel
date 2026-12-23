@@ -49,11 +49,14 @@ import type {
 import {
   createChalkGrainPattern,
   createDustMotes,
+  DEFAULT_TRAIL_CONFIG,
   getElementBounds,
   renderDrawlelScene,
   type DustMote,
   type LaserPoint,
   type MarqueeRect,
+  type TrailConfig,
+  type TrailStyle,
 } from "@/engine/chalkRenderer";
 
 type ToolKey =
@@ -232,7 +235,8 @@ export function StageClient({
   const [activeTool, setActiveTool] = useState<ToolKey>("select");
   const [inkColor, setInkColor] = useState<string>(LIVE_PEN_COLOR);
   const [animateDrawOn, setAnimateDrawOn] = useState(true);
-  const [cursorTrail, setCursorTrail] = useState(true);
+  const [trailConfig, setTrailConfig] = useState<TrailConfig>(DEFAULT_TRAIL_CONFIG);
+  const [showTrailStudio, setShowTrailStudio] = useState(false);
   const [showDust, setShowDust] = useState(initialBoard.dustMotes !== false);
   const [selectionCount, setSelectionCount] = useState(0);
   const [selectedLooping, setSelectedLooping] = useState(false);
@@ -247,16 +251,18 @@ export function StageClient({
 
   const [textDraft, setTextDraft] = useState<{
     editId?: string;
+    isCard?: boolean;
     x: number;
     y: number;
     value: string;
+    subvalue?: string;
   } | null>(null);
 
   const sceneIndexRef = useRef(sceneIndex);
   const cleanModeRef = useRef(cleanMode);
   const overviewModeRef = useRef(overviewMode);
   const animateDrawOnRef = useRef(animateDrawOn);
-  const cursorTrailRef = useRef(cursorTrail);
+  const trailConfigRef = useRef<TrailConfig>(trailConfig);
   const camLockUntilRef = useRef(0);
   const showDustRef = useRef(showDust);
   const manifestRef = useRef(manifest);
@@ -264,9 +270,35 @@ export function StageClient({
   cleanModeRef.current = cleanMode;
   overviewModeRef.current = overviewMode;
   animateDrawOnRef.current = animateDrawOn;
-  cursorTrailRef.current = cursorTrail;
+  trailConfigRef.current = trailConfig;
   showDustRef.current = showDust;
   manifestRef.current = manifest;
+
+  // Load saved Trail Studio preferences
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("drawlel:trail-config");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<TrailConfig>;
+        setTrailConfig({ ...DEFAULT_TRAIL_CONFIG, ...parsed });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateTrailConfig = useCallback((patch: Partial<TrailConfig>) => {
+    setTrailConfig((prev) => {
+      const next = { ...prev, ...patch };
+      if (!next.enabled) laserTrailRef.current = [];
+      try {
+        window.localStorage.setItem("drawlel:trail-config", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const setSelection = useCallback((ids: Iterable<string>) => {
     const next = new Set(ids);
@@ -689,7 +721,7 @@ export function StageClient({
       }
 
       if (laserTrailRef.current.length > 0) {
-        const cutoff = nowMs - 850;
+        const cutoff = nowMs - Math.max(250, trailConfigRef.current.durationMs);
         if (laserTrailRef.current[0].time < cutoff) {
           laserTrailRef.current = laserTrailRef.current.filter(
             (p) => p.time >= cutoff
@@ -712,6 +744,7 @@ export function StageClient({
         selectedIds: selectedIdsRef.current,
         marquee: marqueeRef.current,
         laserTrail: laserTrailRef.current,
+        trailConfig: trailConfigRef.current,
         dustMotes: dustMotesRef.current,
         showDust: showDustRef.current,
         grainPattern: grainPatternRef.current,
@@ -1255,7 +1288,8 @@ export function StageClient({
         ...boardRef.current,
         elements: [...boardRef.current.elements, shapeEl],
       };
-      setSelection([id]);
+      // Keep newly drawn arrows/shapes clean with NO selection square overlay!
+      setSelection([]);
       setIsDirty(true);
       dragRef.current = {
         mode: "shape",
@@ -1271,8 +1305,8 @@ export function StageClient({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const { sx, sy, wx, wy } = getPointerCoords(e);
 
-    // Shooting-star mouse comet trail follows smoothly whenever moving freely
-    if (!dragRef.current && (cursorTrailRef.current || activeTool === "laser")) {
+    // Customizable mouse trail follows smoothly whenever moving freely
+    if (!dragRef.current && (trailConfigRef.current.enabled || activeTool === "laser")) {
       laserTrailRef.current.push({ x: wx, y: wy, time: performance.now() });
     }
 
@@ -1419,11 +1453,14 @@ export function StageClient({
       .find((el) => hitTestElement(el, wx, wy));
 
     if (hit && (hit.type === "text" || hit.type === "rect" || hit.type === "ellipse" || hit.type === "diamond" || hit.type === "badge")) {
+      const isCard = hit.type === "rect" || hit.type === "ellipse" || hit.type === "diamond";
       setTextDraft({
         editId: hit.id,
+        isCard,
         x: hit.x,
         y: hit.y,
         value: hit.type === "text" || hit.type === "badge" ? (hit.text ?? "") : (hit.label ?? ""),
+        subvalue: isCard ? (hit.sublabel ?? "") : undefined,
       });
     } else if (!hit) {
       setTextDraft({ x: wx, y: wy, value: "" });
@@ -1437,8 +1474,14 @@ export function StageClient({
       pushUndo();
       const target = boardRef.current.elements.find((el) => el.id === textDraft.editId);
       if (target) {
-        if (target.type === "text" || target.type === "badge") target.text = val;
-        else target.label = val;
+        if (target.type === "text" || target.type === "badge") {
+          target.text = val;
+        } else {
+          target.label = val;
+          if (textDraft.isCard && textDraft.subvalue !== undefined) {
+            target.sublabel = textDraft.subvalue.trim() || undefined;
+          }
+        }
         setIsDirty(true);
       }
     } else if (val) {
@@ -1545,6 +1588,30 @@ export function StageClient({
             ))}
           </div>
           <div className="h-4 w-px bg-[#1d2922]" />
+          <button
+            type="button"
+            onClick={() => {
+              const firstId = [...selectedIdsRef.current][0];
+              const hit = boardRef.current.elements.find(
+                (el) => el.id === firstId && !el.isDeleted
+              );
+              if (hit && (hit.type === "text" || hit.type === "rect" || hit.type === "ellipse" || hit.type === "diamond" || hit.type === "badge")) {
+                const isCard = hit.type === "rect" || hit.type === "ellipse" || hit.type === "diamond";
+                setTextDraft({
+                  editId: hit.id,
+                  isCard,
+                  x: hit.x,
+                  y: hit.y,
+                  value: hit.type === "text" || hit.type === "badge" ? (hit.text ?? "") : (hit.label ?? ""),
+                  subvalue: isCard ? (hit.sublabel ?? "") : undefined,
+                });
+              }
+            }}
+            title="Edit selected text / card"
+            className="rounded-md px-2 py-1 text-xs font-medium text-slate-300 hover:bg-[#141e18] hover:text-[#4ade80]"
+          >
+            Edit
+          </button>
           <button
             type="button"
             onClick={duplicateSelected}
@@ -1786,7 +1853,7 @@ export function StageClient({
                 setTextDraft({ ...textDraft, value: e.target.value })
               }
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !textDraft.isCard) {
                   e.preventDefault();
                   commitTextDraft();
                 } else if (e.key === "Escape") {
@@ -1795,9 +1862,25 @@ export function StageClient({
               }}
               rows={2}
               autoFocus
-              placeholder="Type your chalk label..."
+              placeholder="Title or label..."
               className="w-full rounded-lg border border-[#1d2922] bg-[#050806] px-3 py-2 text-sm text-[#f4f7f5] focus:border-[#4ade80] focus:outline-none"
             />
+            {textDraft.isCard && (
+              <div className="mt-3">
+                <p className="mb-1.5 text-[11px] font-medium text-slate-400">
+                  Subtitle / body text
+                </p>
+                <textarea
+                  value={textDraft.subvalue ?? ""}
+                  onChange={(e) =>
+                    setTextDraft({ ...textDraft, subvalue: e.target.value })
+                  }
+                  rows={2}
+                  placeholder="Optional description..."
+                  className="w-full rounded-lg border border-[#1d2922] bg-[#050806] px-3 py-2 text-sm text-[#f4f7f5] focus:border-[#4ade80] focus:outline-none"
+                />
+              </div>
+            )}
             <div className="mt-3 flex justify-end gap-2">
               <button
                 type="button"
@@ -1878,23 +1961,157 @@ export function StageClient({
               whole board
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setCursorTrail((v) => {
-                  if (v) laserTrailRef.current = [];
-                  return !v;
-                });
-              }}
-              title="Toggle shooting-star mouse trail"
-              className={`rounded-md p-1.5 transition ${
-                cursorTrail
-                  ? "text-rose-300 hover:bg-rose-500/15"
-                  : "text-slate-500 hover:bg-[#141e18]"
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowTrailStudio((v) => !v)}
+                title="Customize cursor trail effect, glow, color & thickness"
+                className={`rounded-md p-1.5 transition ${
+                  trailConfig.enabled
+                    ? "hover:bg-white/10"
+                    : "text-slate-500 hover:bg-[#141e18]"
+                }`}
+                style={trailConfig.enabled ? { color: trailConfig.color } : undefined}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+              </button>
+
+              {showTrailStudio && (
+                <div className="absolute bottom-11 left-1/2 z-50 w-64 -translate-x-1/2 rounded-xl border border-[#1d2922] bg-[#0b100d]/98 p-3.5 shadow-2xl backdrop-blur">
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#f4f7f5]">
+                      Cursor Trail Studio
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateTrailConfig({ enabled: !trailConfig.enabled })}
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase transition ${
+                        trailConfig.enabled
+                          ? "bg-[#4ade80] text-[#050806]"
+                          : "bg-[#141e18] text-slate-400"
+                      }`}
+                    >
+                      {trailConfig.enabled ? "On" : "Off"}
+                    </button>
+                  </div>
+
+                  {/* Style Picker */}
+                  <div className="mb-3 grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: "comet", label: "Shooting Star" },
+                        { id: "chalk-dust", label: "Chalk Dust" },
+                        { id: "ribbon", label: "Neon Ribbon" },
+                        { id: "pulse", label: "Sonar Pulse" },
+                      ] as Array<{ id: TrailStyle; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateTrailConfig({ style: opt.id, enabled: true })}
+                        className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                          trailConfig.style === opt.id
+                            ? "bg-[#4ade80]/15 text-[#4ade80] ring-1 ring-[#4ade80]/45"
+                            : "border border-[#1d2922] bg-[#050806] text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Color Swatches */}
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400">Color</span>
+                    <div className="flex items-center gap-1.5">
+                      {[
+                        "#fb6f7c",
+                        "#4ade80",
+                        "#facc15",
+                        "#5b8cff",
+                        "#c084fc",
+                        "#f4f7f5",
+                      ].map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => updateTrailConfig({ color: hex, enabled: true })}
+                          className={`h-4 w-4 rounded-full transition ${
+                            trailConfig.color === hex
+                              ? "scale-110 ring-2 ring-white ring-offset-1 ring-offset-[#0b100d]"
+                              : "opacity-75 hover:opacity-100"
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Sliders */}
+                  <div className="space-y-2 text-[11px]">
+                    <label className="block">
+                      <div className="mb-1 flex justify-between text-slate-400">
+                        <span>Thickness</span>
+                        <span className="font-mono text-slate-200">
+                          {trailConfig.thickness.toFixed(1)}×
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.5"
+                        max="2.5"
+                        step="0.1"
+                        value={trailConfig.thickness}
+                        onChange={(e) =>
+                          updateTrailConfig({ thickness: Number(e.target.value) })
+                        }
+                        className="h-1.5 w-full cursor-pointer accent-[#4ade80]"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <div className="mb-1 flex justify-between text-slate-400">
+                        <span>Glow</span>
+                        <span className="font-mono text-slate-200">
+                          {Math.round(trailConfig.glow * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        value={trailConfig.glow}
+                        onChange={(e) =>
+                          updateTrailConfig({ glow: Number(e.target.value) })
+                        }
+                        className="h-1.5 w-full cursor-pointer accent-[#4ade80]"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <div className="mb-1 flex justify-between text-slate-400">
+                        <span>Length</span>
+                        <span className="font-mono text-slate-200">
+                          {(trailConfig.durationMs / 1000).toFixed(2)}s
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="350"
+                        max="1600"
+                        step="50"
+                        value={trailConfig.durationMs}
+                        onChange={(e) =>
+                          updateTrailConfig({ durationMs: Number(e.target.value) })
+                        }
+                        className="h-1.5 w-full cursor-pointer accent-[#4ade80]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
