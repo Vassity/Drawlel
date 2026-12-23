@@ -4,6 +4,7 @@
  * engine using Playwright + headless Chromium, plus a 2x2 theme comparison grid.
  */
 import { spawn, execFileSync } from "node:child_process";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -82,21 +83,42 @@ async function resolvePlaywright() {
   }
 }
 
+function findChromeExecutable() {
+  if (process.env.CHROME_PATH && fsSync.existsSync(process.env.CHROME_PATH)) {
+    return process.env.CHROME_PATH;
+  }
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+        ]
+      : process.platform === "darwin"
+        ? [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+          ]
+        : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"];
+  return candidates.find((p) => fsSync.existsSync(p));
+}
+
 async function main() {
   await fs.mkdir(OUT_DIR, { recursive: true });
   const { chromium } = await resolvePlaywright();
 
+  const nextBin = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
   const server = spawn(
-    path.join(process.cwd(), "node_modules/.bin/next"),
-    ["start", "-p", String(PORT), "-H", "127.0.0.1"],
-    { stdio: "ignore" }
+    process.execPath,
+    [nextBin, "start", "-p", String(PORT), "-H", "127.0.0.1"],
+    { stdio: "ignore", windowsHide: true }
   );
 
   try {
     await waitForServer();
+    const executablePath = findChromeExecutable();
     const browser = await chromium.launch({
       headless: true,
-      executablePath: "/usr/bin/chromium",
+      ...(executablePath ? { executablePath } : {}),
     });
     try {
       for (const shot of SHOTS) {

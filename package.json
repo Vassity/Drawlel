@@ -39,7 +39,8 @@
     "test": "node --test tests/*.test.ts",
     "validate-video": "node scripts/validate-video.mjs",
     "export-showcase": "node scripts/export-showcase.mjs",
-    "install-launcher": "bash scripts/install-launcher.sh"
+    "launch": "node scripts/launch-drawlel.mjs",
+    "install-launcher": "node scripts/install-launcher.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

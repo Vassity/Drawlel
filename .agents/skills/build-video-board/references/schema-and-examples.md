@@ -58,7 +58,7 @@
 | `graph` | `graphType: "line" \| "area" \| "bars" \| "donut"`, `label`, `sublabel?`, `yUnit?`, `showValues?`, `highlightIndex?`, `annotation?`, `graphLabels`, `graphSeries`, `donutSegments?`, `centerValue?`, `centerLabel?` |
 | `stroke` | Freehand chalk path (`points`, `stroke`, `strokeWidth`, `highlighter?`) |
 
-All elements support: `order` (draw-on reveal order), `opacity`, `loopAnimation: true`, `animDurationMs` (`520` fast, `950` normal, `1800` slow).
+All elements support: `order` (draw-on reveal order), `opacity`, `loopAnimation: true`, `animDurationMs` (`1200` fast, `2200` normal, `3800` slow). Arrows support `animated: true` (calm `3400ms` glowing pulse, controlled independently via `J` — separate from chart loop toggle `K`).
 
 > **Arrow geometry tip:** For negative `points` deltas (arrows curving left/up), set `width: 0, height: 0` so `npm run validate-video` bounds checks stay clean with `0` warnings.
 
@@ -124,7 +124,7 @@ Curved coral feedback loop returning left & up:
     { "name": "3-Agent Swarm", "color": "#4ade80", "values": [10, 17, 22, 26, 33, 37] }
   ],
   "loopAnimation": true,
-  "animDurationMs": 1400,
+  "animDurationMs": 2400,
   "order": 4
 }
 ```
@@ -160,18 +160,21 @@ Two tall `hachure` cards (`x = 96` and `x = 1004`, `width: 820, height: 520`) fr
     { "name": "Score", "color": "#4ade80", "values": [44, 68, 94] }
   ],
   "loopAnimation": true,
-  "animDurationMs": 1200,
+  "animDurationMs": 2200,
   "order": 5
 }
 ```
 
-## 5. Minimal-Text Card Pattern (Show, Don't Read)
-Put explanatory sentences inside **Presenter Notes (`scenes.json`)**, never on the chalkboard:
-- **Bad (distracts viewers from the speaker):**
-  - `label`: `"CLOUD WHITEBOARDS"`
-  - `sublabel`: `"Slow setup • Generic look\nNotes leak onto your stream\nNot built for recording"`
-- **Good (instant 0.5s visual comprehension):**
-  - `icon`: `"flame"`
-  - `label`: `"CLOUD"`
-  - Companion pill badge: `"SLOW • LEAKED"`
-  - Spoken details live in `scenes.json` (`hookLine`, `talkingPoints`, `mustHitNumbers`).
+## 5. Script-Faithful vs Anti-Pattern Examples
+Every drawn element must directly back up what the speaker is saying in that section:
+
+- **Anti-pattern (breaks viewer trust):**
+  - Drawing a donut chart with invented splits (`Canvas2D 50% / Next.js 30% / JSON 20%`) when the script never gave percentages.
+  - Plotting unrelated feature counts (`Charts: 4, Themes: 5, Icons: 20`) on one bar chart Y-axis just to include a graph.
+  - Chaining independent hotkeys with arrows (`Pen -> Laser -> PNG Export`) as if one causes the next.
+  - Showing features or wrong hotkeys not mentioned in the script, or leaving an orphan diamond (`SOLO`) floating alone.
+- **Script-faithful pattern (backs up the speaker):**
+  - Architecture section -> connected stack nodes matching the actual spoken flow (`Vassity/Drawlel` -> `Node 20 + Next.js` -> `Canvas2D Engine` -> `Plain JSON on disk`).
+  - Layout & themes section -> miniature vertical 16:9 frame stack + 5 real theme swatches + real chart/icon chips.
+  - Feature tour section -> unlinked grouped tiles matching the exact spoken hotkeys (`Double-Click`, `Enter / Shift+L`, `Cursor Trail`, `P — OBS Clean`, `1080p PNG`).
+  - Presenter Notes + MCP section -> real two-path data flow (`Stage` -> OBS vs `Notes (N)` -> Hidden; `AI Agent` -> `MCP 11 tools` -> `Live SSE`) plus a grounded bottom caveat bar.

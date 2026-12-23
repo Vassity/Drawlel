@@ -47,8 +47,10 @@ import {
   screenToWorld,
 } from "@/lib/camera";
 import {
+  ARROW_EFFECTS_STORAGE_KEY,
   clampInkFadeConfig,
   DEFAULT_INK_FADE_CONFIG,
+  DEFAULT_LOOP_DURATION_MS,
   formatSecondsCompact,
   INK_CONFIG_STORAGE_KEY,
   isEphemeralExpired,
@@ -266,6 +268,7 @@ export function StageClient({
   const [inkColor, setInkColor] = useState<string>(LIVE_PEN_COLOR);
   const [animateDrawOn, setAnimateDrawOn] = useState(true);
   const [loopsEnabled, setLoopsEnabled] = useState(true);
+  const [arrowEffectsEnabled, setArrowEffectsEnabled] = useState(true);
   const [inkConfig, setInkConfig] = useState<InkFadeConfig>(DEFAULT_INK_FADE_CONFIG);
   const [ephemeralCount, setEphemeralCount] = useState(0);
   const [themeId, setThemeId] = useState<BoardThemeId>("obsidian");
@@ -280,7 +283,7 @@ export function StageClient({
   const [showDust, setShowDust] = useState(initialBoard.dustMotes !== false);
   const [selectionCount, setSelectionCount] = useState(0);
   const [selectedLooping, setSelectedLooping] = useState(false);
-  const [selectedSpeedMs, setSelectedSpeedMs] = useState(950);
+  const [selectedSpeedMs, setSelectedSpeedMs] = useState(DEFAULT_LOOP_DURATION_MS);
   const [zoomPercent, setZoomPercent] = useState(100);
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -303,6 +306,7 @@ export function StageClient({
   const overviewModeRef = useRef(overviewMode);
   const animateDrawOnRef = useRef(animateDrawOn);
   const loopsEnabledRef = useRef(loopsEnabled);
+  const arrowEffectsEnabledRef = useRef(arrowEffectsEnabled);
   const inkConfigRef = useRef<InkFadeConfig>(inkConfig);
   const trailConfigRef = useRef<TrailConfig>(trailConfig);
   const camLockUntilRef = useRef(0);
@@ -313,6 +317,7 @@ export function StageClient({
   overviewModeRef.current = overviewMode;
   animateDrawOnRef.current = animateDrawOn;
   loopsEnabledRef.current = loopsEnabled;
+  arrowEffectsEnabledRef.current = arrowEffectsEnabled;
   inkConfigRef.current = inkConfig;
   trailConfigRef.current = trailConfig;
   showDustRef.current = showDust;
@@ -378,6 +383,7 @@ export function StageClient({
       elementAnimStarts: new Map(),
       animateDrawOn: false,
       loopsEnabled: false,
+      arrowEffectsEnabled: false,
       cleanMode: true,
       overviewMode: false,
       activeFrameId: activeScene.frameId,
@@ -423,6 +429,10 @@ export function StageClient({
       if (rawLoops === "false" || rawLoops === "true") {
         setLoopsEnabled(rawLoops === "true");
       }
+      const rawArrows = window.localStorage.getItem(ARROW_EFFECTS_STORAGE_KEY);
+      if (rawArrows === "false" || rawArrows === "true") {
+        setArrowEffectsEnabled(rawArrows === "true");
+      }
     } catch {
       // ignore
     }
@@ -462,7 +472,21 @@ export function StageClient({
       } catch {
         // ignore
       }
-      flashNotice(next ? "Visual loops ON" : "Visual loops paused", 1600);
+      flashNotice(next ? "Chart loops ON" : "Chart loops paused", 1600);
+      return next;
+    });
+  }, [flashNotice]);
+
+  const toggleArrowEffects = useCallback(() => {
+    setArrowEffectsEnabled((prev) => {
+      const next = !prev;
+      arrowEffectsEnabledRef.current = next;
+      try {
+        window.localStorage.setItem(ARROW_EFFECTS_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      flashNotice(next ? "Arrow pulses ON" : "Arrow pulses OFF", 1600);
       return next;
     });
   }, [flashNotice]);
@@ -513,7 +537,7 @@ export function StageClient({
       setSelectedLooping(
         selectedEls.length > 0 && selectedEls.every((el) => Boolean(el.loopAnimation))
       );
-      setSelectedSpeedMs(selectedEls[0]?.animDurationMs ?? 950);
+      setSelectedSpeedMs(selectedEls[0]?.animDurationMs ?? DEFAULT_LOOP_DURATION_MS);
     } else {
       setSelectedLooping(false);
     }
@@ -967,6 +991,7 @@ export function StageClient({
         elementAnimStarts: elementAnimStartsRef.current,
         animateDrawOn: animateDrawOnRef.current,
         loopsEnabled: loopsEnabledRef.current,
+        arrowEffectsEnabled: arrowEffectsEnabledRef.current,
         cleanMode: cleanModeRef.current,
         overviewMode: overviewModeRef.current,
         activeFrameId: activeScene?.frameId ?? null,
@@ -1222,6 +1247,9 @@ export function StageClient({
       } else if (key === "k") {
         e.preventDefault();
         toggleLoopsEnabled();
+      } else if (key === "j") {
+        e.preventDefault();
+        toggleArrowEffects();
       } else if (key === "i") {
         e.preventDefault();
         const nextEnabled = !inkConfigRef.current.enabled;
@@ -1328,6 +1356,7 @@ export function StageClient({
     toggleCleanMode,
     toggleFullscreen,
     toggleLoopSelected,
+    toggleArrowEffects,
     toggleLoopsEnabled,
     toggleOverview,
     undo,
@@ -2101,9 +2130,9 @@ export function StageClient({
           </button>
           <div className="flex items-center rounded-lg border border-[#1d2922] bg-[#050806] p-0.5 text-[11px]">
             {[
-              { label: "Fast", ms: 520 },
-              { label: "Normal", ms: 950 },
-              { label: "Slow", ms: 1800 },
+              { label: "Fast", ms: 1200 },
+              { label: "Normal", ms: 2200 },
+              { label: "Slow", ms: 3800 },
             ].map((sp) => (
               <button
                 key={sp.ms}
@@ -2248,7 +2277,8 @@ export function StageClient({
                   {[
                     ["← / →", "Prev / Next scene"],
                     ["0 / O", "Whole board"],
-                    ["K", "Toggle Loops"],
+                    ["K", "Chart loops"],
+                    ["J", "Arrow pulses"],
                     ["I", "Auto-fade ink"],
                     ["X", "Clear temp ink"],
                     ["A", "Replay draw-on"],
@@ -2691,6 +2721,7 @@ export function StageClient({
             <button
               type="button"
               onClick={toggleLoopsEnabled}
+              title="Toggle continuous chart/element loops independently of arrows (K)"
               className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
                 loopsEnabled
                   ? "bg-[#4ade80]/15 text-[#4ade80] ring-1 ring-[#4ade80]/35"
@@ -2698,7 +2729,20 @@ export function StageClient({
               }`}
             >
               <Repeat className="h-3 w-3" />
-              Loops {loopsEnabled ? "ON" : "OFF"}
+              Charts {loopsEnabled ? "ON" : "OFF"}
+            </button>
+            <button
+              type="button"
+              onClick={toggleArrowEffects}
+              title="Toggle glowing arrow signal pulses independently of chart loops (J)"
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                arrowEffectsEnabled
+                  ? "bg-[#4ade80]/15 text-[#4ade80] ring-1 ring-[#4ade80]/35"
+                  : "border border-[#1d2922] bg-[#050806] text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <ArrowRight className="h-3 w-3" />
+              Arrows {arrowEffectsEnabled ? "ON" : "OFF"}
             </button>
             <button
               type="button"
@@ -2908,14 +2952,14 @@ export function StageClient({
 
             <div className="mx-0.5 h-4 w-px bg-[#1d2922]" />
 
-            {/* Global Loops Toggle (charts, graphs, bars, donuts, pulsing arrows) */}
+            {/* Independent Chart Loops Toggle (charts, graphs, bars, donuts) */}
             <button
               type="button"
               onClick={toggleLoopsEnabled}
               title={
                 loopsEnabled
-                  ? "Pause all looping visual effects (charts & arrow pulses) (K)"
-                  : "Enable looping visual effects (charts & arrow pulses) (K)"
+                  ? "Pause chart & element looping (arrows keep flowing) (K)"
+                  : "Enable chart & element looping (K)"
               }
               className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
                 loopsEnabled
@@ -2925,6 +2969,25 @@ export function StageClient({
             >
               <Repeat className="h-3 w-3" />
               {loopsEnabled ? "Loops" : "Static"}
+            </button>
+
+            {/* Independent Arrow Flow Effects Toggle (always ON by default) */}
+            <button
+              type="button"
+              onClick={toggleArrowEffects}
+              title={
+                arrowEffectsEnabled
+                  ? "Turn off glowing arrow flow pulses (chart loops unaffected) (J)"
+                  : "Turn on glowing arrow flow pulses (chart loops unaffected) (J)"
+              }
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                arrowEffectsEnabled
+                  ? "bg-[#4ade80]/15 text-[#4ade80] ring-1 ring-[#4ade80]/35 hover:bg-[#4ade80]/25"
+                  : "border border-[#1d2922] bg-[#111915] text-slate-400 hover:border-[#2e4438] hover:text-slate-200"
+              }`}
+            >
+              <ArrowRight className="h-3 w-3" />
+              Arrows
             </button>
 
             {/* Disappearing Ink Studio (auto fade-out drawing) */}

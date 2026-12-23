@@ -23,6 +23,15 @@ export interface EphemeralInk {
 
 export const INK_CONFIG_STORAGE_KEY = "drawlel:ink-config";
 export const LOOPS_STORAGE_KEY = "drawlel:loops-enabled";
+export const ARROW_EFFECTS_STORAGE_KEY = "drawlel:arrow-effects-enabled";
+
+/** Calm, camera-friendly default timing for looping charts & elements (ms). */
+export const DEFAULT_LOOP_DURATION_MS = 2200;
+export const DEFAULT_LOOP_HOLD_MS = 3600;
+export const DEFAULT_LOOP_FADE_RESET_MS = 600;
+
+/** Duration for a glowing signal pulse to travel along an arrow (ms). */
+export const DEFAULT_ARROW_PULSE_PERIOD_MS = 3400;
 
 export const DEFAULT_INK_FADE_CONFIG: InkFadeConfig = {
   enabled: true,
@@ -92,6 +101,14 @@ export function shouldLoopElement(
   loopsEnabled: boolean
 ): boolean {
   return loopsEnabled && Boolean(el.loopAnimation);
+}
+
+/** Whether an arrow should render its traveling signal pulse (independent of chart loops). */
+export function shouldAnimateArrow(
+  el: Pick<DrawlelElement, "type" | "animated">,
+  arrowEffectsEnabled: boolean
+): boolean {
+  return arrowEffectsEnabled && el.type === "arrow" && el.animated !== false;
 }
 
 export function formatSecondsCompact(ms: number): string {

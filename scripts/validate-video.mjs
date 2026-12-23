@@ -10,9 +10,9 @@ const DEFAULT_MAX_FRAME_WORDS = 70;
 const DEFAULT_MAX_ELEMENT_WORDS = 15;
 const DEFAULT_MAX_SUBLABEL_LINES = 2;
 
-const MINIMAL_MAX_FRAME_WORDS = 28;
-const MINIMAL_MAX_ELEMENT_WORDS = 6;
-const MINIMAL_MAX_SUBLABEL_LINES = 1;
+const MINIMAL_MAX_FRAME_WORDS = 44;
+const MINIMAL_MAX_ELEMENT_WORDS = 8;
+const MINIMAL_MAX_SUBLABEL_LINES = 2;
 
 function countCanvasWords(value) {
   const cleaned = String(value || "")

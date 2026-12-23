@@ -127,19 +127,23 @@ To store private boards outside this git checkout, set `DRAWLEL_VIDEOS_DIR` (hon
 DRAWLEL_VIDEOS_DIR=/path/to/private-boards npm run start
 ```
 
-### One-Click Desktop Launcher (Linux)
+### One-Click Desktop Launcher (Windows, macOS & Linux)
 
-Install the `drawlel` CLI command, SVG icon, and desktop app entry:
+Install the `drawlel` launcher command and desktop/app-menu entry on any OS:
 
 ```bash
 npm run install-launcher
 ```
 
-Now just type **`Drawlel`** in your app launcher to start the server in the background and open your browser automatically.
+- **Linux**: installs `~/.local/bin/drawlel` + desktop app entry + icon
+- **macOS**: installs `~/.local/bin/drawlel` + `~/Applications/Drawlel.app`
+- **Windows**: installs `%LOCALAPPDATA%\Drawlel\drawlel.cmd` + Start Menu shortcut
+
+Or run directly anywhere with `npm run launch` (supports `--status`, `--stop`, `--restart`, `--mcp`):
 
 | Command | Action |
 | --- | --- |
-| `drawlel` | Start server (if needed) and open browser |
+| `drawlel` / `npm run launch` | Build (if stale), start server in background, and open browser |
 | `drawlel --status` | Check if Drawlel is running |
 | `drawlel --stop` | Stop the background server |
 | `drawlel --mcp` | Launch the MCP stdio server |
@@ -224,6 +228,9 @@ Drawlel ships two reusable skills inside `.agents/skills/`:
 | `Double-click` | Edit text or card **title + subtitle** inline |
 | `Enter` (selected) | **Play** selected element animation once |
 | `Shift + L` (selected) | Toggle **Loop** animation on selected element(s) |
+| `K` | Toggle continuous **chart/element loops** independently of arrows |
+| `J` | Toggle glowing **arrow flow pulses** independently of chart loops (ON by default) |
+| `I` | Toggle auto-fade disappearing ink |
 | `A` / `M` / `G` | Replay scene draw-on / Toggle auto draw-on / Toggle chalk dust |
 | `Ctrl/Cmd + D` | Duplicate selected elements |
 | `Ctrl/Cmd + A` | Select all items in active scene |

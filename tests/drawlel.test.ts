@@ -12,9 +12,13 @@ import {
 import {
   clampInkFadeConfig,
   computeEphemeralAlpha,
+  DEFAULT_ARROW_PULSE_PERIOD_MS,
   DEFAULT_INK_FADE_CONFIG,
+  DEFAULT_LOOP_DURATION_MS,
+  DEFAULT_LOOP_HOLD_MS,
   formatSecondsCompact,
   isEphemeralExpired,
+  shouldAnimateArrow,
   shouldLoopElement,
 } from "../src/lib/effects.ts";
 import {
@@ -274,4 +278,16 @@ test("clampInkFadeConfig bounds values and shouldLoopElement honors global toggl
   assert.equal(shouldLoopElement({ loopAnimation: true }, false), false);
   assert.equal(shouldLoopElement({ loopAnimation: false }, true), false);
   assert.equal(shouldLoopElement({}, true), false);
+
+  // Arrow pulse toggle is completely independent from chart/element loops
+  assert.equal(shouldAnimateArrow({ type: "arrow", animated: true }, true), true);
+  assert.equal(shouldAnimateArrow({ type: "arrow" }, true), true);
+  assert.equal(shouldAnimateArrow({ type: "arrow", animated: false }, true), false);
+  assert.equal(shouldAnimateArrow({ type: "arrow", animated: true }, false), false);
+  assert.equal(shouldAnimateArrow({ type: "rect", animated: true }, true), false);
+
+  // Calm camera-friendly default loop & pulse timings
+  assert.ok(DEFAULT_LOOP_DURATION_MS >= 2000);
+  assert.ok(DEFAULT_LOOP_HOLD_MS >= 3000);
+  assert.ok(DEFAULT_ARROW_PULSE_PERIOD_MS >= 3000);
 });

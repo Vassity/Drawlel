@@ -6,6 +6,11 @@ import type {
 import { easeOutCubic } from "../lib/camera";
 import {
   computeEphemeralAlpha,
+  DEFAULT_ARROW_PULSE_PERIOD_MS,
+  DEFAULT_LOOP_DURATION_MS,
+  DEFAULT_LOOP_FADE_RESET_MS,
+  DEFAULT_LOOP_HOLD_MS,
+  shouldAnimateArrow,
   shouldLoopElement,
   type EphemeralInk,
 } from "../lib/effects";
@@ -63,6 +68,7 @@ export interface RenderOptions {
   elementAnimStarts: Map<string, number>;
   animateDrawOn: boolean;
   loopsEnabled?: boolean;
+  arrowEffectsEnabled?: boolean;
   cleanMode: boolean;
   overviewMode: boolean;
   activeFrameId: string | null;
@@ -532,12 +538,12 @@ function elementDrawProgress(
 ): number {
   if (el.type === "frame") return 1;
 
-  const duration = Math.max(250, el.animDurationMs ?? 950);
+  const duration = Math.max(250, el.animDurationMs ?? DEFAULT_LOOP_DURATION_MS);
 
   // 1. Continuous per-element loop (works even in OBS Clean Mode when global loops are enabled)
   if (shouldLoopElement(el, opts.loopsEnabled !== false)) {
-    const holdMs = 1500;
-    const fadeResetMs = 260;
+    const holdMs = DEFAULT_LOOP_HOLD_MS;
+    const fadeResetMs = DEFAULT_LOOP_FADE_RESET_MS;
     const cycleMs = duration + holdMs + fadeResetMs;
     const startOffset = opts.elementAnimStarts.get(el.id) ?? 0;
     const t = (((opts.nowMs - startOffset) % cycleMs) + cycleMs) % cycleMs;
@@ -691,13 +697,13 @@ function drawGraph(
       segs.reduce((acc, s) => acc + Math.max(0, s.value), 0)
     );
     const hasLegend = el.width >= 480;
-    const radius = Math.min(
-      (el.height - (headerBottomY - el.y) - 64) * 0.46,
-      (hasLegend ? el.width * 0.34 : el.width * 0.42)
-    );
-    const cx = el.x + (hasLegend ? el.width * 0.32 : el.width * 0.5);
+    const availH = el.height - (headerBottomY - el.y) - 56;
+    const maxRByH = availH * 0.42;
+    const maxRByW = hasLegend ? el.width * 0.185 : el.width * 0.36;
+    const radius = Math.max(36, Math.min(maxRByH, maxRByW));
+    const cx = el.x + (hasLegend ? el.width * 0.255 : el.width * 0.5);
     const cy = headerBottomY + (el.height - (headerBottomY - el.y) - 24) * 0.5;
-    const ringW = Math.max(24, radius * 0.32);
+    const ringW = Math.max(22, radius * 0.3);
 
     // Background track ring
     ctx.save();
@@ -757,9 +763,9 @@ function drawGraph(
     }
     ctx.restore();
 
-    // Right legend rows with value pills
+    // Right legend rows with value pills (guaranteed clearance from outer ring glow)
     if (hasLegend && segs.length > 0) {
-      const lx = el.x + el.width * 0.58;
+      const lx = el.x + Math.max(el.width * 0.54, cx - el.x + radius * 1.18 + 38);
       const rowH = Math.min(54, (el.height - (headerBottomY - el.y) - 48) / segs.length);
       const startY = cy - (segs.length * rowH) / 2;
 
@@ -1296,7 +1302,7 @@ function drawElement(
         el.align ?? (hasIcon ? "left" : "center")
       );
       if (el.sublabel) {
-        ctx.fillStyle = "#98a8a0";
+        ctx.fillStyle = isLight ? "#57534e" : "#98a8a0";
         ctx.font = getFontCss("sans", subSize, false);
         drawWrappedText(
           ctx,
@@ -1728,7 +1734,7 @@ function drawElement(
       ctx.globalAlpha = baseAlpha * Math.min(1, (progress - 0.35) * 1.6);
       ctx.font = getFontCss("mono", 18, true);
       const tw = ctx.measureText(el.edgeLabel).width + 20;
-      ctx.fillStyle = "#050806";
+      ctx.fillStyle = opts.backgroundColor ?? "#050806";
       ctx.fillRect(mx - tw / 2, my - 14, tw, 28);
       ctx.fillStyle = strokeColor;
       ctx.textAlign = "center";
@@ -1737,14 +1743,13 @@ function drawElement(
       ctx.restore();
     }
 
-    // Subtle living signal pulse moving along completed arrows (paused when loops disabled)
+    // Subtle living signal pulse moving along completed arrows (independent toggle from chart loops)
     if (
-      opts.loopsEnabled !== false &&
-      el.type === "arrow" &&
-      el.animated !== false &&
+      shouldAnimateArrow(el, opts.arrowEffectsEnabled !== false) &&
       progress > 0.96
     ) {
-      const cycle = (opts.nowMs / 1700 + (seed % 100) / 100) % 1;
+      const cycle =
+        (opts.nowMs / DEFAULT_ARROW_PULSE_PERIOD_MS + (seed % 100) / 100) % 1;
       const [px, py] = pointAlongPolyline(basePts, cycle);
       const glow = ctx.createRadialGradient(px, py, 1, px, py, sw * 4.2);
       glow.addColorStop(0, "#ffffff");
@@ -1900,7 +1905,11 @@ export function renderDrawlelScene(
             ? adaptColorForTheme(el.textColor, true)
             : el.textColor,
       };
-      drawElement(ctx, renderEl, 1, { ...opts, loopsEnabled: false });
+      drawElement(ctx, renderEl, 1, {
+        ...opts,
+        loopsEnabled: false,
+        arrowEffectsEnabled: false,
+      });
     }
   }
 
