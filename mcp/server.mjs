@@ -16,8 +16,8 @@ const DRAWLEL_URL = (process.env.DRAWLEL_URL || "http://127.0.0.1:3777").replace
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const FRAME_W = 1920;
 const FRAME_H = 1080;
-const FRAME_GAP = 360;
-const STRIDE = FRAME_W + FRAME_GAP;
+const FRAME_GAP = 680;
+const STRIDE_Y = FRAME_H + FRAME_GAP;
 const BG = "#050806";
 
 const PALETTE = {
@@ -256,7 +256,7 @@ server.registerTool(
       slug: z.string(),
       title: z.string(),
       subtitle: z.string().optional(),
-      accent: z.enum(["chalk", "cyan", "emerald", "amber", "rose", "violet"]).optional(),
+      accent: z.enum(["chalk", "green", "cyan", "blue", "emerald", "amber", "coral", "rose", "violet"]).optional(),
       durationSec: z.number().optional(),
       hookLine: z.string(),
       talkingPoints: z.array(z.string()),
@@ -269,8 +269,9 @@ server.registerTool(
     const idx = manifest.scenes.length;
     const frameId = `frame-${String(idx + 1).padStart(2, "0")}`;
     const sceneId = `scene-${String(idx + 1).padStart(2, "0")}-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32)}`;
-    const x0 = idx * STRIDE;
-    const themeColor = PALETTE[accent ?? "cyan"].stroke;
+    const x0 = 0;
+    const y0 = idx * STRIDE_Y;
+    const themeColor = PALETTE[accent ?? "green"].stroke;
 
     manifest.scenes.push({
       id: sceneId,
@@ -290,54 +291,44 @@ server.registerTool(
         type: "frame",
         frameId: null,
         x: x0,
-        y: 0,
+        y: y0,
         width: FRAME_W,
         height: FRAME_H,
-        stroke: "#2c394e",
+        stroke: "#1f2e26",
         name: `${String(idx + 1).padStart(2, "0")} — ${title}`,
       },
       {
-        id: `${frameId}-accent`,
-        type: "rect",
+        id: `${frameId}-pill`,
+        type: "badge",
         frameId,
         x: x0 + 96,
-        y: 86,
-        width: 8,
-        height: subtitle ? 112 : 84,
+        y: y0 + 78,
+        width: 64,
+        height: 64,
         stroke: themeColor,
         fill: themeColor,
-        strokeWidth: 1,
-        radius: 4,
-        order: 1,
-      },
-      {
-        id: `${frameId}-kicker`,
-        type: "text",
-        frameId,
-        x: x0 + 124,
-        y: 80,
-        width: 360,
-        height: 36,
-        text: `SCENE ${String(idx + 1).padStart(2, "0")}`,
-        fontSize: 22,
+        strokeWidth: 2,
+        radius: 16,
+        text: String(idx + 1),
+        textColor: BG,
+        fontSize: 32,
         fontFamily: "mono",
-        textColor: themeColor,
-        bold: true,
         order: 1,
       },
       {
         id: `${frameId}-title`,
         type: "text",
         frameId,
-        x: x0 + 124,
-        y: 114,
+        x: x0 + 184,
+        y: y0 + 80,
         width: 1560,
         height: 76,
-        text: title,
-        fontSize: 54,
+        text: title.toUpperCase(),
+        fontSize: 52,
         fontFamily: "chalk",
-        textColor: "#f2f5f9",
+        textColor: "#f4f7f5",
         bold: true,
+        underline: true,
         order: 2,
       }
     );
@@ -347,14 +338,15 @@ server.registerTool(
         id: `${frameId}-sub`,
         type: "text",
         frameId,
-        x: x0 + 124,
-        y: 184,
+        x: x0 + 184,
+        y: y0 + 168,
         width: 1560,
         height: 44,
         text: subtitle,
-        fontSize: 26,
+        fontSize: 25,
         fontFamily: "sans",
-        textColor: "#98a6b8",
+        textColor: "#98a8a0",
+        glow: false,
         order: 3,
       });
     }
@@ -364,7 +356,7 @@ server.registerTool(
       atomicWriteJson(path.join(dir, "board.drawlel.json"), board),
     ]);
     await notifyBrowser(slug, { type: "board_updated", replay: true });
-    return textResult({ ok: true, sceneIndex: idx, sceneId, frameId, frameOriginX: x0 });
+    return textResult({ ok: true, sceneIndex: idx, sceneId, frameId, frameOriginX: x0, frameOriginY: y0 });
   }
 );
 
@@ -424,7 +416,7 @@ server.registerTool(
         z.object({
           title: z.string(),
           sublabel: z.string().optional(),
-          accent: z.enum(["chalk", "cyan", "emerald", "amber", "rose", "violet"]).optional(),
+          accent: z.enum(["chalk", "green", "cyan", "blue", "emerald", "amber", "coral", "rose", "violet"]).optional(),
           badge: z.string().optional(),
         })
       ).min(2).max(5),
@@ -440,13 +432,14 @@ server.registerTool(
     }
 
     const x0 = frameEl.x;
+    const y0 = frameEl.y;
     const n = nodes.length;
     const marginX = 110;
     const usableW = FRAME_W - marginX * 2;
     const arrowGap = n >= 4 ? 74 : 110;
     const cardW = (usableW - arrowGap * (n - 1)) / n;
     const cardH = 360;
-    const cardY = 360;
+    const cardY = y0 + 360;
 
     let order = 10;
     nodes.forEach((node, i) => {
@@ -539,17 +532,17 @@ server.registerTool(
         type: "rect",
         frameId,
         x: x0 + marginX,
-        y: 830,
+        y: y0 + 830,
         width: usableW,
         height: 112,
-        stroke: PALETTE.cyan.stroke,
-        fill: "rgba(18, 25, 35, 0.85)",
-        strokeWidth: 2.2,
+        stroke: PALETTE.green.stroke,
+        fillStyle: "hachure",
+        strokeWidth: 2.5,
         radius: 18,
         label: takeaway,
         fontSize: 28,
         fontFamily: "mono",
-        textColor: "#f2f5f9",
+        textColor: "#f4f7f5",
         align: "center",
         order: order++,
       });

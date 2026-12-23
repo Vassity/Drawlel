@@ -36,4 +36,5 @@ export const LASER_COLOR = "#fb6f7c";
 
 export const DEFAULT_FRAME_WIDTH = 1920;
 export const DEFAULT_FRAME_HEIGHT = 1080;
-export const DEFAULT_FRAME_GAP = 360;
+// Generous vertical breathing room between stacked 16:9 scenes for mouse edits & annotations
+export const DEFAULT_FRAME_GAP = 680;

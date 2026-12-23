@@ -269,7 +269,7 @@ export async function createStarterVideo(
 
   await fs.mkdir(dir, { recursive: true });
   const now = new Date().toISOString();
-  const stride = DEFAULT_FRAME_WIDTH + DEFAULT_FRAME_GAP;
+  const strideY = DEFAULT_FRAME_HEIGHT + DEFAULT_FRAME_GAP;
 
   const starterScenes = [
     {
@@ -325,14 +325,14 @@ export async function createStarterVideo(
   };
 
   const elements: DrawlelElement[] = starterScenes.flatMap((scene, idx) => {
-    const x = idx * stride;
+    const y = idx * strideY;
     return [
       {
         id: scene.frameId,
         type: "frame",
         frameId: null,
-        x,
-        y: 0,
+        x: 0,
+        y,
         width: DEFAULT_FRAME_WIDTH,
         height: DEFAULT_FRAME_HEIGHT,
         stroke: OBSIDIAN_THEME.frameStroke,
@@ -342,8 +342,8 @@ export async function createStarterVideo(
         id: `${scene.frameId}-kicker`,
         type: "text",
         frameId: scene.frameId,
-        x: x + 120,
-        y: 110,
+        x: 120,
+        y: y + 110,
         width: 400,
         height: 40,
         text: `SCENE ${String(idx + 1).padStart(2, "0")}`,
@@ -357,8 +357,8 @@ export async function createStarterVideo(
         id: `${scene.frameId}-title`,
         type: "text",
         frameId: scene.frameId,
-        x: x + 120,
-        y: 162,
+        x: 120,
+        y: y + 162,
         width: 1560,
         height: 92,
         text: scene.title,
@@ -372,8 +372,8 @@ export async function createStarterVideo(
         id: `${scene.frameId}-card`,
         type: "rect",
         frameId: scene.frameId,
-        x: x + 120,
-        y: 340,
+        x: 120,
+        y: y + 340,
         width: 1680,
         height: 440,
         stroke: OBSIDIAN_THEME.accents.green,

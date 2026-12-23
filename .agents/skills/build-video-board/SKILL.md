@@ -35,11 +35,14 @@ When connected to `drawlel-mcp`, build live so the user watches chalk strokes dr
 4. `update_scene_notes`
 5. `set_active_scene` / `replay_animation`
 
-## 16:9 Frame Grid
-- Frame size: `1920 × 1080`, `gap = 360`, `stride = 2280` (`x0 = i * 2280, y = 0`)
-- Safe content area: `x0 + 96 .. x0 + 1824`, `y: 78 .. 980`
+## 16:9 Vertical Frame Grid (Top → Bottom)
+- **ALWAYS stack scenes vertically** (starting from the top and going down — never left-to-right horizontally) so the creator has generous breathing room for mouse edits and annotations around each frame.
+- Frame size: `1920 × 1080`
+- Vertical spacing: **`gap = 680`**, **`strideY = 1760`** (`frame i` starts at `x0 = 0, y0 = i * 1760`)
+- Safe content area inside each frame: `x: 96 .. 1824`, `y: y0 + 78 .. y0 + 980`
 - Every visual element sets `"frameId": "frame-XX"` matching its frame.
 - Choreograph reveal order via `order: 1, 2, 3...`.
+- Optional: set `"loopAnimation": true` (and `"animDurationMs": 950 | 1800`) on hero charts, bars, or diagrams you want continuously animating while recording!
 
 ## Validation Gate
 Always verify before finishing:
