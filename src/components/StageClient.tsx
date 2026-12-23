@@ -9,6 +9,7 @@ import {
   Circle,
   Copy,
   Diamond,
+  Download,
   Eraser,
   EyeOff,
   Hand,
@@ -37,7 +38,15 @@ import {
   screenToWorld,
 } from "@/lib/camera";
 import { createClientId, createSyncBus, type SyncBus } from "@/lib/sync";
-import { HIGHLIGHTER_COLOR, LIVE_PEN_COLOR, OBSIDIAN_THEME } from "@/lib/theme";
+import {
+  BOARD_THEMES,
+  getBoardTheme,
+  HIGHLIGHTER_COLOR,
+  LIVE_PEN_COLOR,
+  THEME_STORAGE_KEY,
+  type BoardTheme,
+  type BoardThemeId,
+} from "@/lib/theme";
 import type {
   CameraState,
   DrawlelBoardFile,
@@ -235,6 +244,7 @@ export function StageClient({
   const [activeTool, setActiveTool] = useState<ToolKey>("select");
   const [inkColor, setInkColor] = useState<string>(LIVE_PEN_COLOR);
   const [animateDrawOn, setAnimateDrawOn] = useState(true);
+  const [themeId, setThemeId] = useState<BoardThemeId>("obsidian");
   const [trailConfig, setTrailConfig] = useState<TrailConfig>(DEFAULT_TRAIL_CONFIG);
   const [showTrailStudio, setShowTrailStudio] = useState(false);
   const [showDust, setShowDust] = useState(initialBoard.dustMotes !== false);
@@ -274,9 +284,95 @@ export function StageClient({
   showDustRef.current = showDust;
   manifestRef.current = manifest;
 
-  // Load saved Trail Studio preferences
+  const theme = getBoardTheme(themeId);
+  const themeRef = useRef<BoardTheme>(theme);
+  themeRef.current = theme;
+
+  const selectTheme = useCallback((nextId: BoardThemeId) => {
+    const nextTheme = getBoardTheme(nextId);
+    setThemeId(nextId);
+    themeRef.current = nextTheme;
+    const ctx = canvasRef.current?.getContext("2d");
+    if (ctx) {
+      grainPatternRef.current = createChalkGrainPattern(
+        ctx,
+        nextTheme.canvas,
+        nextTheme.grainLightRgba,
+        nextTheme.grainDarkRgba
+      );
+    }
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, nextId);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const flashNotice = useCallback((msg: string, ms = 1600) => {
+    setNotice(msg);
+    window.setTimeout(() => {
+      setNotice((prev) => (prev === msg ? null : prev));
+    }, ms);
+  }, []);
+
+  const exportScenePng = useCallback(() => {
+    const activeScene = manifestRef.current.scenes[sceneIndexRef.current];
+    if (!activeScene) return;
+    const frame = extractFrameRect(boardRef.current, activeScene.frameId);
+    if (!frame) return;
+
+    const out = document.createElement("canvas");
+    out.width = 1920;
+    out.height = 1080;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+
+    const t = themeRef.current;
+    const grain = createChalkGrainPattern(
+      ctx,
+      t.canvas,
+      t.grainLightRgba,
+      t.grainDarkRgba
+    );
+    const cam = computeFrameCamera(frame, { width: 1920, height: 1080 }, 0);
+    renderDrawlelScene(ctx, boardRef.current, {
+      camera: cam,
+      viewportW: 1920,
+      viewportH: 1080,
+      nowMs: performance.now(),
+      sceneElapsedMs: 99999,
+      elementAnimStarts: new Map(),
+      animateDrawOn: false,
+      cleanMode: true,
+      overviewMode: false,
+      activeFrameId: activeScene.frameId,
+      selectedIds: new Set(),
+      marquee: null,
+      laserTrail: [],
+      trailConfig: { ...DEFAULT_TRAIL_CONFIG, enabled: false },
+      dustMotes: [],
+      showDust: false,
+      grainPattern: grain,
+      backgroundColor: t.canvas,
+      themeAccent: t.accent,
+      isLight: t.isLight,
+    });
+
+    const link = document.createElement("a");
+    const num = String(sceneIndexRef.current + 1).padStart(2, "0");
+    link.download = `${manifestRef.current.slug}-scene-${num}.png`;
+    link.href = out.toDataURL("image/png");
+    link.click();
+    flashNotice(`Exported scene ${num} (1080p PNG)`);
+  }, [flashNotice]);
+
+  // Load saved Trail Studio + Theme preferences
   useEffect(() => {
     try {
+      const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY) as BoardThemeId | null;
+      if (savedTheme && BOARD_THEMES.some((t) => t.id === savedTheme)) {
+        selectTheme(savedTheme);
+      }
       const raw = window.localStorage.getItem("drawlel:trail-config");
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<TrailConfig>;
@@ -285,7 +381,7 @@ export function StageClient({
     } catch {
       // ignore
     }
-  }, []);
+  }, [selectTheme]);
 
   const updateTrailConfig = useCallback((patch: Partial<TrailConfig>) => {
     setTrailConfig((prev) => {
@@ -315,13 +411,6 @@ export function StageClient({
     } else {
       setSelectedLooping(false);
     }
-  }, []);
-
-  const flashNotice = useCallback((msg: string, ms = 1600) => {
-    setNotice(msg);
-    window.setTimeout(() => {
-      setNotice((prev) => (prev === msg ? null : prev));
-    }, ms);
   }, []);
 
   const pushUndo = useCallback(() => {
@@ -675,7 +764,9 @@ export function StageClient({
     dustMotesRef.current = createDustMotes(28);
     grainPatternRef.current = createChalkGrainPattern(
       ctx,
-      boardRef.current.background || OBSIDIAN_THEME.canvas
+      themeRef.current.canvas,
+      themeRef.current.grainLightRgba,
+      themeRef.current.grainDarkRgba
     );
     sceneEnteredMsRef.current = performance.now();
 
@@ -748,6 +839,9 @@ export function StageClient({
         dustMotes: dustMotesRef.current,
         showDust: showDustRef.current,
         grainPattern: grainPatternRef.current,
+        backgroundColor: themeRef.current.canvas,
+        themeAccent: themeRef.current.accent,
+        isLight: themeRef.current.isLight,
       });
 
       rafId = requestAnimationFrame(loop);
@@ -902,6 +996,11 @@ export function StageClient({
         moveCameraToScene(sceneIndexRef.current, 280);
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        exportScenePng();
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         handleSaveBoard();
@@ -1040,6 +1139,7 @@ export function StageClient({
   }, [
     deleteSelected,
     duplicateSelected,
+    exportScenePng,
     fitWholeBoard,
     flashNotice,
     goToScene,
@@ -1829,10 +1929,46 @@ export function StageClient({
               );
             })}
           </div>
+          {/* Theme Swatches inside Steps Drawer */}
+          <div className="mt-3 border-t border-[#1d2922] pt-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
+                Theme
+              </span>
+              <span className="text-[11px] text-slate-300">{theme.name}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {BOARD_THEMES.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  title={t.name}
+                  onClick={() => selectTheme(t.id)}
+                  className={`h-5 w-5 rounded-full border border-white/15 transition hover:scale-110 ${
+                    themeId === t.id
+                      ? "ring-2 ring-white ring-offset-2 ring-offset-[#0b100d]"
+                      : ""
+                  }`}
+                  style={{ backgroundColor: t.id === "paper" ? "#f6f4ef" : t.swatch }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={exportScenePng}
+            title="Export active 16:9 frame as crisp 1080p PNG (Ctrl/Cmd+Shift+E)"
+            className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg border border-[#1d2922] bg-[#111915] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#2e4438]"
+          >
+            <Download className="h-3.5 w-3.5 text-[#4ade80]" />
+            Export 1080p PNG
+          </button>
+
           <button
             type="button"
             onClick={openPresenterWindow}
-            className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg border border-[#1d2922] bg-[#111915] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#2e4438]"
+            className="mt-2 inline-flex items-center justify-center gap-2 rounded-lg border border-[#1d2922] bg-[#111915] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#2e4438]"
           >
             <NotebookPen className="h-3.5 w-3.5 text-[#4ade80]" />
             Open Hidden Notes

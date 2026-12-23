@@ -67,6 +67,9 @@ export interface RenderOptions {
   dustMotes: DustMote[];
   showDust: boolean;
   grainPattern: CanvasPattern | null;
+  backgroundColor?: string;
+  themeAccent?: string;
+  isLight?: boolean;
 }
 
 function mulberry32(seed: number): () => number {
@@ -93,9 +96,24 @@ function hashId(id: string): number {
  * Pure deep velvety dark blackboard tooth texture (#050806).
  * Subtle organic micro-grain only — zero washed-out bright haze.
  */
+function adaptColorForTheme(color: string, isLight: boolean): string {
+  if (!isLight) return color;
+  const c = color.toLowerCase();
+  if (c === "#f4f7f5" || c === "#f2f5f9" || c === "#f1f5f9" || c === "#eef2f7" || c === "#ffffff") return "#18181b";
+  if (c === "#98a8a0" || c === "#94a3b8" || c === "#98a6b8") return "#57534e";
+  if (c === "#4ade80" || c === "#34e89e" || c === "#5eead4" || c === "#86efac") return "#15803d";
+  if (c === "#5b8cff" || c === "#56d4ff" || c === "#5ad2ff") return "#1d4ed8";
+  if (c === "#facc15" || c === "#fbbf24" || c === "#fcd34d") return "#b45309";
+  if (c === "#fb6f7c" || c === "#fda4af") return "#be123c";
+  if (c === "#c084fc" || c === "#c4b5fd") return "#6d28d9";
+  return color;
+}
+
 export function createChalkGrainPattern(
   ctx: CanvasRenderingContext2D,
-  baseBg = "#050806"
+  baseBg = "#050806",
+  lightRgba = "215, 232, 222",
+  darkRgba = "0, 0, 0"
 ): CanvasPattern | null {
   const size = 256;
   const off = document.createElement("canvas");
@@ -112,10 +130,10 @@ export function createChalkGrainPattern(
     const x = Math.floor(rand() * size);
     const y = Math.floor(rand() * size);
     const light = rand() > 0.45;
-    const a = light ? 0.012 + rand() * 0.018 : 0.02 + rand() * 0.03;
+    const a = light ? 0.012 + rand() * 0.02 : 0.018 + rand() * 0.028;
     g.fillStyle = light
-      ? `rgba(215, 232, 222, ${a.toFixed(3)})`
-      : `rgba(0, 0, 0, ${a.toFixed(3)})`;
+      ? `rgba(${lightRgba}, ${a.toFixed(3)})`
+      : `rgba(${darkRgba}, ${a.toFixed(3)})`;
     g.fillRect(x, y, 1, 1);
   }
 
@@ -550,7 +568,8 @@ function drawGraph(
   ctx: CanvasRenderingContext2D,
   el: DrawlelElement,
   progress: number,
-  seed: number
+  seed: number,
+  isLight = false
 ) {
   const padL = 72;
   const padR = 36;
@@ -566,7 +585,7 @@ function drawGraph(
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(el.x, el.y, el.width, el.height, el.radius ?? 18);
-  ctx.fillStyle = "rgba(8, 12, 10, 0.9)";
+  ctx.fillStyle = isLight ? "rgba(255, 255, 255, 0.94)" : "rgba(8, 12, 10, 0.9)";
   ctx.fill();
   ctx.clip();
   drawChalkHachureFill(
@@ -602,7 +621,7 @@ function drawGraph(
   if (el.label) {
     ctx.save();
     ctx.globalAlpha = progress;
-    ctx.fillStyle = el.textColor ?? "#f4f7f5";
+    ctx.fillStyle = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
     ctx.font = getFontCss("chalk", 24, true);
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
@@ -733,6 +752,7 @@ function drawElement(
   progress: number,
   opts: RenderOptions
 ) {
+  const isLight = Boolean(opts.isLight);
   const baseAlpha = (el.opacity ?? 1) * (el.type === "text" ? progress : 1);
   if (baseAlpha <= 0.005 || progress <= 0.001) return;
 
@@ -765,7 +785,7 @@ function drawElement(
   }
 
   if (el.type === "graph") {
-    drawGraph(ctx, el, progress, seed);
+    drawGraph(ctx, el, progress, seed, Boolean(opts.isLight));
     return;
   }
 
@@ -779,10 +799,12 @@ function drawElement(
       ctx.beginPath();
       ctx.roundRect(el.x, el.y, el.width, el.height, r);
       if (fillStyle === "solid") {
-        ctx.fillStyle = el.fill ?? "rgba(18, 28, 22, 0.88)";
+        ctx.fillStyle = opts.isLight
+          ? "#ffffff"
+          : (el.fill ?? "rgba(18, 28, 22, 0.88)");
         ctx.fill();
       } else {
-        ctx.fillStyle = "#080c0a";
+        ctx.fillStyle = opts.isLight ? "#ffffff" : "#080c0a";
         ctx.fill();
         ctx.clip();
         drawChalkHachureFill(
@@ -825,7 +847,7 @@ function drawElement(
     if (el.label) {
       ctx.save();
       ctx.globalAlpha = baseAlpha * Math.min(1, progress * 1.25);
-      ctx.fillStyle = el.textColor ?? "#f4f7f5";
+      ctx.fillStyle = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
       const fSize = el.fontSize ?? 32;
       ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? true);
       const padX = Math.min(32, el.width * 0.08);
@@ -923,10 +945,12 @@ function drawElement(
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
       if (fillStyle === "solid") {
-        ctx.fillStyle = el.fill ?? "rgba(18, 28, 22, 0.85)";
+        ctx.fillStyle = opts.isLight
+          ? "#ffffff"
+          : (el.fill ?? "rgba(18, 28, 22, 0.85)");
         ctx.fill();
       } else {
-        ctx.fillStyle = "#080c0a";
+        ctx.fillStyle = opts.isLight ? "#ffffff" : "#080c0a";
         ctx.fill();
         ctx.clip();
         drawChalkHachureFill(ctx, el.x, el.y, el.width, el.height, strokeColor, 0.16, seed, fillStyle === "cross-hatch", 14);
@@ -957,7 +981,7 @@ function drawElement(
     if (el.label) {
       ctx.save();
       ctx.globalAlpha = baseAlpha * progress;
-      ctx.fillStyle = el.textColor ?? "#f4f7f5";
+      ctx.fillStyle = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
       const fSize = el.fontSize ?? 28;
       ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? true);
       drawWrappedText(
@@ -1009,7 +1033,7 @@ function drawElement(
     if (el.label) {
       ctx.save();
       ctx.globalAlpha = baseAlpha * progress;
-      ctx.fillStyle = el.textColor ?? "#f4f7f5";
+      ctx.fillStyle = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
       const fSize = el.fontSize ?? 24;
       ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, true);
       drawWrappedText(
@@ -1070,7 +1094,7 @@ function drawElement(
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(el.x, el.y, bw, el.height, r);
-      ctx.fillStyle = "#080d0a";
+      ctx.fillStyle = opts.isLight ? "#ffffff" : "#080d0a";
       ctx.fill();
       ctx.clip();
       drawChalkHachureFill(ctx, el.x, el.y, bw, el.height, strokeColor, 0.36, seed, false, 10);
@@ -1084,7 +1108,7 @@ function drawElement(
 
     if (el.label) {
       const fSize = el.fontSize ?? 22;
-      ctx.fillStyle = el.textColor ?? "#f4f7f5";
+      ctx.fillStyle = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
       ctx.font = getFontCss(el.fontFamily ?? "mono", fSize, true);
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
@@ -1289,9 +1313,9 @@ export function renderDrawlelScene(
 ) {
   const { viewportW, viewportH, camera } = opts;
 
-  // 1. Deep velvety dark blackboard (#050806) with subtle dry tooth
+  // 1. Matte chalkboard / paper surface with subtle grain
   ctx.save();
-  ctx.fillStyle = opts.grainPattern || board.background || "#050806";
+  ctx.fillStyle = opts.grainPattern || opts.backgroundColor || board.background || "#050806";
   ctx.fillRect(0, 0, viewportW, viewportH);
   ctx.restore();
 
@@ -1314,6 +1338,8 @@ export function renderDrawlelScene(
   const rankById = new Map<string, number>();
   activeChildren.forEach((el, idx) => rankById.set(el.id, idx));
 
+  // Apply light-mode ink remapping non-destructively when Warm Paper theme is active
+  const activeIsLight = Boolean(opts.isLight);
   for (const el of others) {
     let progress = 1;
     const hasCustomAnim =
@@ -1329,7 +1355,27 @@ export function renderDrawlelScene(
         opts
       );
     }
-    drawElement(ctx, el, progress, opts);
+    const renderEl = activeIsLight
+      ? {
+          ...el,
+          stroke: el.stroke ? adaptColorForTheme(el.stroke, true) : undefined,
+          textColor: el.textColor
+            ? adaptColorForTheme(el.textColor, true)
+            : undefined,
+          iconColor: el.iconColor
+            ? adaptColorForTheme(el.iconColor, true)
+            : undefined,
+          fill:
+            el.fill && (el.fill === "#050806" || el.fill === "#0c1118")
+              ? "#f6f4ef"
+              : el.fill,
+          graphSeries: el.graphSeries?.map((s) => ({
+            ...s,
+            color: adaptColorForTheme(s.color, true),
+          })),
+        }
+      : el;
+    drawElement(ctx, renderEl, progress, opts);
   }
 
   // Selection bounding boxes + resize handles (never shown in clean OBS mode)

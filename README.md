@@ -11,6 +11,10 @@ Every scene sits inside a **16:9 frame** on a matte obsidian slate chalkboard (`
 - **Scene-by-Scene Camera & OBS Clean Mode** — glide smoothly across 16:9 scenes with `←`/`→`, press `P` to hide 100% of chrome for OBS Window Capture, and use the glowing laser comet (`L`), chalk pen (`D`), and highlighter (`H`).
 - **Hidden Presenter Notes Window** — separate `/presenter/<slug>` popup synced via `BroadcastChannel` + `localStorage` showing only the active scene's opening hook, short bullet cues, must-hit numbers, timer, and next-scene teaser.
 - **One-Click Local Desktop Launcher** — type **Drawlel** in your app launcher to automatically start the local server (`http://127.0.0.1:3777`) and open your browser.
+- **5 Curated Studio Themes** — switch live between **Obsidian**, **Deep Slate**, **Warm Graphite**, **Classic Chalk**, and **Warm Paper** (saved locally across Home and Stage).
+- **1080p Scene PNG Export** — grab a spotless chrome-free `1920×1080` PNG still of any frame (`Ctrl/Cmd + Shift + E` or inside the **Steps** drawer) for thumbnails or B-roll.
+- **Customizable Cursor Trail Studio** — pick between **Shooting Star**, **Chalk Dust**, **Neon Ribbon**, and **Sonar Pulse** with live color, thickness, glow, and fade sliders.
+- **Per-Element Play & Looping Animations** — click any chart, bar graph, card, or arrow to **Play** once (`Enter`) or **Loop** continuously (`Shift+L`) even while recording cleanly (`P`).
 
 ## Quick Start
 
