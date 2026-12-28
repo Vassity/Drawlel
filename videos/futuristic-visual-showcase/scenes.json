@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "slug": "futuristic-visual-showcase",
+  "title": "Futuristic Visuals & Effects Showcase",
+  "subtitle": "8 non-box multi-layer chalk scenes with SVG path art, animated backdrops, 3D depth slabs, and beam pulses.",
+  "aspectRatio": "16:9",
+  "canvasBackground": "#050806",
+  "frameWidth": 1920,
+  "frameHeight": 1080,
+  "createdAt": "2026-12-28T10:58:08.500Z",
+  "updatedAt": "2026-12-28T10:58:08.500Z",
+  "scenes": [
+    {
+      "id": "scene-01-orbit",
+      "frameId": "frame-01",
+      "title": "AI Command Hub",
+      "durationSec": 40,
+      "hookLine": "One coordinator hub fans work across specialized lanes while orbital rings show live parallel flow.",
+      "talkingPoints": [
+        "Central node holds the plan and merges slices",
+        "Curved beam tethers visualize active tool & agent calls",
+        "Rotating orbital rings replace flat box grids"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Satellites",
+          "value": "6"
+        },
+        {
+          "label": "Style",
+          "value": "cyber-chalk"
+        }
+      ],
+      "visualCue": "Point at the pulsing core while orbiting beams flow outward"
+    },
+    {
+      "id": "scene-02-iso",
+      "frameId": "frame-02",
+      "title": "Layered Local Stack",
+      "durationSec": 40,
+      "hookLine": "See your entire local architecture as stacked 3D slabs instead of a boring vertical list.",
+      "talkingPoints": [
+        "Top slab: HiDPI Canvas2D stage",
+        "Middle slabs: MCP bridge and schematic engine",
+        "Bottom slab: plain git-friendly JSON on disk"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Layers",
+          "value": "4"
+        },
+        {
+          "label": "Cloud",
+          "value": "0"
+        }
+      ],
+      "visualCue": "Sweep down the vertical energy bus on the left"
+    },
+    {
+      "id": "scene-03-gpu",
+      "frameId": "frame-03",
+      "title": "The Memory Wall",
+      "durationSec": 40,
+      "hookLine": "When a chip waits on memory bandwidth, show the physical bottleneck — not a box full of sentences.",
+      "talkingPoints": [
+        "3D HBM stacks feed data through narrow amber/coral pipes",
+        "Custom SVG silicon die sits center stage",
+        "Output gauge shows real throughput limit"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Stacks",
+          "value": "3 HBM"
+        },
+        {
+          "label": "Limit",
+          "value": "BW bound"
+        }
+      ],
+      "visualCue": "Trace the coral chevron pipes narrowing into the silicon die"
+    },
+    {
+      "id": "scene-04-neural",
+      "frameId": "frame-04",
+      "title": "Signal Routing Lattice",
+      "durationSec": 40,
+      "hookLine": "Multi-layer curves and traveling beams make invisible routing and scoring feel alive instantly.",
+      "talkingPoints": [
+        "Input layer fans across routing and scoring stages",
+        "Hot paths pulse with bright beam segments",
+        "Calm ambient pacing keeps eyes focused on the speaker"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Stages",
+          "value": "4"
+        },
+        {
+          "label": "Pulses",
+          "value": "J toggle"
+        }
+      ],
+      "visualCue": "Toggle J once to show independent pulse control"
+    },
+    {
+      "id": "scene-05-radar",
+      "frameId": "frame-05",
+      "title": "Automated Quality Radar",
+      "durationSec": 40,
+      "hookLine": "A rotating diagnostic radar turns checks and audits into a futuristic visual centerpiece.",
+      "talkingPoints": [
+        "Sweep beam scans latency, schema, overflow, and contrast",
+        "Glowing target blips tie directly to bracketed callouts",
+        "Ideal metaphor for security audits and QA gates"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Targets",
+          "value": "4"
+        },
+        {
+          "label": "Mode",
+          "value": "Live sweep"
+        }
+      ],
+      "visualCue": "Let the radar wedge sweep one full cycle before speaking the list"
+    },
+    {
+      "id": "scene-06-terminal",
+      "frameId": "frame-06",
+      "title": "Live Agent Terminal",
+      "durationSec": 40,
+      "hookLine": "Pair a chamfered CLI window with an animated output panel whenever you walk through live commands.",
+      "talkingPoints": [
+        "Circuit mesh backdrop adds depth behind clean commands",
+        "Glowing prompt highlights the exact command you run",
+        "Live SSE sync badge confirms instant canvas updates"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "MCP tools",
+          "value": "16"
+        },
+        {
+          "label": "Validator",
+          "value": "--rich"
+        }
+      ],
+      "visualCue": "Slide laser down the five command lines"
+    },
+    {
+      "id": "scene-07-rocket",
+      "frameId": "frame-07",
+      "title": "Launch Trajectory",
+      "durationSec": 40,
+      "hookLine": "Close big videos on a perspective horizon with a custom SVG rocket climbing across your milestones.",
+      "talkingPoints": [
+        "Perspective horizon grid creates forward momentum",
+        "Three glowing rings anchor local, scale, and live phases",
+        "Multi-layer rocket silhouette uses gradient plume fills"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Phases",
+          "value": "3"
+        },
+        {
+          "label": "Export",
+          "value": "1080p PNG"
+        }
+      ],
+      "visualCue": "Press P for clean OBS outro shot"
+    },
+    {
+      "id": "scene-08-vault",
+      "frameId": "frame-08",
+      "title": "Zero-Cloud Local Vault",
+      "durationSec": 40,
+      "hookLine": "Privacy clicks in one glance when you draw a glowing shield crest splitting blocked and local traffic.",
+      "talkingPoints": [
+        "Layered SVG shield and padlock anchor the center",
+        "Coral arrow marks blocked external requests",
+        "Mint beam shows strictly local 127.0.0.1 execution"
+      ],
+      "mustHitNumbers": [
+        {
+          "label": "Bind",
+          "value": "127.0.0.1"
+        },
+        {
+          "label": "Accounts",
+          "value": "0"
+        }
+      ],
+      "visualCue": "Circle the shield crest with live fade-out ink (D)"
+    }
+  ]
+}

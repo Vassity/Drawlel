@@ -126,7 +126,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function hitTestElement(el: DrawlelElement, wx: number, wy: number): boolean {
-  if (el.isDeleted || el.type === "frame") return false;
+  if (el.isDeleted || el.type === "frame" || el.type === "backdrop") return false;
   const pad = Math.max(10, (el.strokeWidth ?? 3) * 2.5);
 
   if (
@@ -175,7 +175,8 @@ function hitResizeHandle(
     el.type !== "diamond" &&
     el.type !== "badge" &&
     el.type !== "bar" &&
-    el.type !== "graph"
+    el.type !== "graph" &&
+    el.type !== "path"
   ) {
     return null;
   }
@@ -1006,6 +1007,7 @@ export function StageClient({
         backgroundColor: themeRef.current.canvas,
         themeAccent: themeRef.current.accent,
         isLight: themeRef.current.isLight,
+        visualStyle: boardRef.current.visualStyle,
       });
 
       rafId = requestAnimationFrame(loop);

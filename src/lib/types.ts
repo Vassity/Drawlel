@@ -39,11 +39,62 @@ export type DrawlelElementType =
   | "stroke"
   | "badge"
   | "bar"
-  | "graph";
+  | "graph"
+  | "path"
+  | "backdrop";
 
 export type DrawlelFontFamily = "chalk" | "sans" | "mono";
 
-export type DrawlelFillStyle = "hachure" | "cross-hatch" | "solid" | "none";
+export type DrawlelFillStyle =
+  | "hachure"
+  | "cross-hatch"
+  | "solid"
+  | "gradient"
+  | "glass"
+  | "none";
+
+export type BoardVisualStyle =
+  | "chalk"
+  | "cyber-chalk"
+  | "blueprint"
+  | "neon-hud";
+
+export type CornerStyle = "rounded" | "chamfer" | "brackets" | "blueprint";
+
+export type PulseStyle = "dot" | "beam" | "chevron";
+
+export type IconPlacement = "left" | "top" | "center";
+
+export type AccentBarPosition = "top" | "left" | "none";
+
+export type BackdropKind =
+  | "radial-glow"
+  | "dot-grid"
+  | "blueprint-grid"
+  | "iso-grid"
+  | "orbit-rings"
+  | "radar"
+  | "horizon"
+  | "vignette"
+  | "waveform"
+  | "circuit-mesh";
+
+export interface PathSubLayer {
+  d: string;
+  stroke?: string;
+  fill?: string;
+  fillStyle?: DrawlelFillStyle;
+  gradientTo?: string;
+  strokeWidth?: number;
+  dashed?: boolean;
+  opacity?: number;
+  glow?: boolean;
+  glowColor?: string;
+  closed?: boolean;
+  animated?: boolean;
+  pulseCount?: number;
+  pulseStyle?: PulseStyle;
+}
 
 export type ChalkIconName =
   | "cpu"
@@ -65,7 +116,31 @@ export type ChalkIconName =
   | "globe"
   | "lock"
   | "brain"
-  | "gauge";
+  | "gauge"
+  | "gpu"
+  | "server"
+  | "network"
+  | "terminal"
+  | "browser"
+  | "cloud"
+  | "container"
+  | "git"
+  | "pipeline"
+  | "key"
+  | "eye"
+  | "target"
+  | "wave"
+  | "cube"
+  | "radar"
+  | "wand"
+  | "api"
+  | "bug"
+  | "file"
+  | "folder"
+  | "nodes"
+  | "timer"
+  | "infinity"
+  | "warning";
 
 export interface DrawlelElement {
   id: string;
@@ -100,17 +175,44 @@ export interface DrawlelElement {
   align?: "left" | "center" | "right";
   bold?: boolean;
   glow?: boolean;
+  glowColor?: string;
+  glowIntensity?: number;
+  pulseGlow?: boolean;
   underline?: boolean;
+  // Futuristic shape & depth styling
+  cornerStyle?: CornerStyle;
+  sketchiness?: number;
+  depth?: number;
+  gradientTo?: string;
+  accentBar?: AccentBarPosition;
   // Visual metaphor icon
   icon?: ChalkIconName;
   iconColor?: string;
+  iconPlacement?: IconPlacement;
+  iconScale?: number;
   // Lines, arrows, freehand strokes
   points?: Array<[number, number]>;
   curved?: boolean;
   edgeLabel?: string;
   animated?: boolean;
+  pulseCount?: number;
+  pulseStyle?: PulseStyle;
+  pulseSpeedMs?: number;
   head?: "arrow" | "dot" | "none";
   highlighter?: boolean;
+  // Custom SVG vector path art (`type: "path"`)
+  d?: string;
+  paths?: PathSubLayer[];
+  viewBox?: [number, number, number, number];
+  closed?: boolean;
+  // Atmospheric HUD backdrop (`type: "backdrop"`)
+  backdropKind?: BackdropKind;
+  secondaryColor?: string;
+  intensity?: number;
+  gridSize?: number;
+  rings?: number;
+  fadeEdge?: boolean;
+  speed?: number;
   // Bar / meter
   ratio?: number;
   trackFill?: string;
@@ -141,6 +243,7 @@ export interface DrawlelBoardFile {
   format: "drawlel-board";
   version: 1;
   background: string;
+  visualStyle?: BoardVisualStyle;
   grainOpacity?: number;
   dustMotes?: boolean;
   elements: DrawlelElement[];

@@ -1,19 +1,32 @@
 import type {
+  BoardVisualStyle,
   CameraState,
+  CornerStyle,
   DrawlelBoardFile,
   DrawlelElement,
+  DrawlelFillStyle,
+  PathSubLayer,
+  PulseStyle,
 } from "../lib/types";
 import { easeOutCubic } from "../lib/camera";
 import {
   computeEphemeralAlpha,
+  computePulseGlowFactor,
   DEFAULT_ARROW_PULSE_PERIOD_MS,
   DEFAULT_LOOP_DURATION_MS,
   DEFAULT_LOOP_FADE_RESET_MS,
   DEFAULT_LOOP_HOLD_MS,
+  resolveVisualStyle,
   shouldAnimateArrow,
   shouldLoopElement,
   type EphemeralInk,
+  type VisualStyleDefaults,
 } from "../lib/effects";
+import {
+  getSvgPathBounds,
+  mapPointsToRect,
+  parseSvgPath,
+} from "../lib/svgPath.mjs";
 import { drawChalkIcon } from "./chalkIcons";
 
 export interface LaserPoint {
@@ -83,6 +96,7 @@ export interface RenderOptions {
   backgroundColor?: string;
   themeAccent?: string;
   isLight?: boolean;
+  visualStyle?: BoardVisualStyle;
 }
 
 function mulberry32(seed: number): () => number {
@@ -417,9 +431,379 @@ function drawChalkHachureFill(
   ctx.restore();
 }
 
+function resolveSketchiness(
+  el: DrawlelElement,
+  styleDefaults: VisualStyleDefaults
+): number {
+  if (typeof el.sketchiness === "number" && Number.isFinite(el.sketchiness)) {
+    return Math.max(0, Math.min(1.5, el.sketchiness));
+  }
+  return styleDefaults.sketchiness;
+}
+
+function getEffectiveGlowBlur(
+  el: DrawlelElement,
+  styleDefaults: VisualStyleDefaults,
+  isLight: boolean,
+  nowMs: number,
+  seed: number,
+  baseBlur = 16
+): number {
+  if (isLight) return 0;
+  const wantsGlow =
+    el.glow === true || (styleDefaults.defaultGlow && el.glow !== false && el.type !== "text");
+  if (!wantsGlow) return 0;
+  const intensity =
+    typeof el.glowIntensity === "number" && Number.isFinite(el.glowIntensity)
+      ? Math.max(0.2, Math.min(2, el.glowIntensity))
+      : el.glow === true
+        ? 1.0
+        : 0.45;
+  const pulse = computePulseGlowFactor(nowMs, seed, el.pulseGlow);
+  return Math.min(34, baseBlur * intensity * styleDefaults.glowScale * pulse);
+}
+
+function chamferRectPoints(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  cut = 20
+): Array<[number, number]> {
+  const c = Math.max(4, Math.min(cut, w * 0.25, h * 0.35));
+  return [
+    [x + c, y],
+    [x + w - c, y],
+    [x + w, y + c],
+    [x + w, y + h - c],
+    [x + w - c, y + h],
+    [x + c, y + h],
+    [x, y + h - c],
+    [x, y + c],
+    [x + c, y],
+  ];
+}
+
+function shapeOutlinePoints(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  cornerStyle?: CornerStyle
+): Array<[number, number]> {
+  if (cornerStyle === "chamfer") {
+    return chamferRectPoints(x, y, w, h, Math.max(12, Math.min(28, r * 1.15 || 20)));
+  }
+  if (cornerStyle === "blueprint" || cornerStyle === "brackets") {
+    return [
+      [x, y],
+      [x + w, y],
+      [x + w, y + h],
+      [x, y + h],
+      [x, y],
+    ];
+  }
+  return roundedRectPoints(x, y, w, h, r);
+}
+
+function traceShapePath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  cornerStyle?: CornerStyle
+) {
+  if (cornerStyle === "chamfer") {
+    const pts = chamferRectPoints(x, y, w, h, Math.max(12, Math.min(28, r * 1.15 || 20)));
+    tracePolyline(ctx, pts);
+    ctx.closePath();
+    return;
+  }
+  if (cornerStyle === "blueprint" || cornerStyle === "brackets") {
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    return;
+  }
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+}
+
+function drawShapeDepthSlab(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  depth: number,
+  color: string,
+  alpha: number,
+  isLight: boolean
+) {
+  if (!depth || depth <= 0) return;
+  const d = Math.min(48, depth);
+  const dx = d * 0.72;
+  const dy = d * 0.62;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  // Right extruded face
+  ctx.beginPath();
+  ctx.moveTo(x + w, y + 4);
+  ctx.lineTo(x + w + dx, y + dy);
+  ctx.lineTo(x + w + dx, y + h + dy);
+  ctx.lineTo(x + w, y + h);
+  ctx.closePath();
+  ctx.fillStyle = isLight ? "rgba(24, 24, 27, 0.08)" : hexToRgba(color, 0.14);
+  ctx.fill();
+  ctx.strokeStyle = hexToRgba(color, isLight ? 0.36 : 0.45);
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Bottom extruded face
+  ctx.beginPath();
+  ctx.moveTo(x + 4, y + h);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x + w + dx, y + h + dy);
+  ctx.lineTo(x + dx, y + h + dy);
+  ctx.closePath();
+  ctx.fillStyle = isLight ? "rgba(24, 24, 27, 0.13)" : hexToRgba(color, 0.22);
+  ctx.fill();
+  ctx.strokeStyle = hexToRgba(color, isLight ? 0.4 : 0.52);
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCornerAccents(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  cornerStyle: CornerStyle | undefined,
+  color: string,
+  sw: number,
+  alpha: number,
+  glowBlur: number
+) {
+  if (cornerStyle !== "brackets" && cornerStyle !== "blueprint") return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineCap = "square";
+  if (glowBlur > 0) {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = glowBlur;
+  }
+
+  if (cornerStyle === "brackets") {
+    const len = Math.max(14, Math.min(34, Math.min(w, h) * 0.22));
+    ctx.lineWidth = Math.max(2.6, sw * 1.15);
+    const corners: Array<[number, number, number, number]> = [
+      [x, y, 1, 1],
+      [x + w, y, -1, 1],
+      [x + w, y + h, -1, -1],
+      [x, y + h, 1, -1],
+    ];
+    for (const [cx, cy, sx, sy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(cx + sx * len, cy);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx, cy + sy * len);
+      ctx.stroke();
+    }
+  } else {
+    const tick = 12;
+    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = alpha * 0.72;
+    for (const [cx, cy] of [
+      [x, y],
+      [x + w, y],
+      [x + w, y + h],
+      [x, y + h],
+    ]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - tick, cy);
+      ctx.lineTo(cx + tick, cy);
+      ctx.moveTo(cx, cy - tick);
+      ctx.lineTo(cx, cy + tick);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawFilledSurface(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  strokeColor: string,
+  fill: string | undefined,
+  fillStyle: DrawlelFillStyle,
+  gradientTo: string | undefined,
+  seed: number,
+  isLight: boolean
+) {
+  if (fillStyle === "solid") {
+    ctx.fillStyle = isLight ? (fill ?? "#ffffff") : (fill ?? "rgba(18, 28, 22, 0.88)");
+    ctx.fill();
+    return;
+  }
+
+  if (fillStyle === "gradient") {
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    const c1 = fill ?? hexToRgba(strokeColor, isLight ? 0.16 : 0.24);
+    const c2 = gradientTo
+      ? hexToRgba(gradientTo, isLight ? 0.1 : 0.14)
+      : hexToRgba(strokeColor, isLight ? 0.03 : 0.04);
+    g.addColorStop(0, c1);
+    g.addColorStop(1, c2);
+    ctx.fillStyle = isLight ? "#ffffff" : "#070b09";
+    ctx.fill();
+    ctx.fillStyle = g;
+    ctx.fill();
+    // Delicate top highlight sheen
+    const sheen = ctx.createLinearGradient(x, y, x, y + Math.min(48, h * 0.35));
+    sheen.addColorStop(0, hexToRgba(isLight ? "#000000" : "#ffffff", isLight ? 0.02 : 0.08));
+    sheen.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = sheen;
+    ctx.fill();
+    return;
+  }
+
+  if (fillStyle === "glass") {
+    ctx.fillStyle = isLight ? "rgba(255, 255, 255, 0.72)" : "rgba(10, 18, 15, 0.58)";
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    const gloss = ctx.createLinearGradient(x, y, x + w * 0.65, y + h * 0.8);
+    gloss.addColorStop(0, hexToRgba(strokeColor, isLight ? 0.09 : 0.14));
+    gloss.addColorStop(0.45, hexToRgba("#ffffff", isLight ? 0.06 : 0.05));
+    gloss.addColorStop(0.48, "rgba(255,255,255,0)");
+    gloss.addColorStop(1, hexToRgba(gradientTo ?? strokeColor, isLight ? 0.04 : 0.06));
+    ctx.fillStyle = gloss;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+    return;
+  }
+
+  // hachure / cross-hatch signature texture
+  ctx.fillStyle = isLight ? "#ffffff" : "#080c0a";
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  drawChalkHachureFill(
+    ctx,
+    x,
+    y,
+    w,
+    h,
+    strokeColor,
+    isLight ? 0.1 : 0.16,
+    seed,
+    fillStyle === "cross-hatch",
+    14
+  );
+  ctx.restore();
+}
+
+function drawTravelingPulses(
+  ctx: CanvasRenderingContext2D,
+  basePts: Array<[number, number]>,
+  color: string,
+  sw: number,
+  baseAlpha: number,
+  nowMs: number,
+  seed: number,
+  pulseCount = 1,
+  pulseStyle: PulseStyle = "dot",
+  speedMs = DEFAULT_ARROW_PULSE_PERIOD_MS
+) {
+  if (basePts.length < 2) return;
+  const count = Math.max(1, Math.min(5, Math.round(pulseCount)));
+  const period = Math.max(900, speedMs);
+  const baseOffset = (seed % 100) / 100;
+
+  for (let i = 0; i < count; i++) {
+    const cycle = (nowMs / period + baseOffset + i / count) % 1;
+
+    if (pulseStyle === "beam") {
+      const span = 0.085;
+      const t0 = Math.max(0, cycle - span);
+      const t1 = Math.min(1, cycle);
+      const seg: Array<[number, number]> = [];
+      const steps = 6;
+      for (let s = 0; s <= steps; s++) {
+        seg.push(pointAlongPolyline(basePts, t0 + ((t1 - t0) * s) / steps));
+      }
+      if (seg.length >= 2) {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.globalAlpha = 0.85 * baseAlpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = sw * 2.4;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 16;
+        tracePolyline(ctx, seg);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(1.5, sw * 0.9);
+        ctx.globalAlpha = 0.9 * baseAlpha;
+        tracePolyline(ctx, seg);
+        ctx.stroke();
+        ctx.restore();
+      }
+      continue;
+    }
+
+    if (pulseStyle === "chevron") {
+      const [px, py] = pointAlongPolyline(basePts, cycle);
+      const [nx, ny] = pointAlongPolyline(basePts, Math.min(1, cycle + 0.02));
+      const ang = Math.atan2(ny - py, nx - px);
+      const len = Math.max(9, sw * 3.1);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(ang);
+      ctx.strokeStyle = "#ffffff";
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = Math.max(2, sw * 0.85);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.globalAlpha = 0.92 * baseAlpha;
+      ctx.beginPath();
+      ctx.moveTo(-len * 0.7, -len * 0.55);
+      ctx.lineTo(len * 0.35, 0);
+      ctx.lineTo(-len * 0.7, len * 0.55);
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+
+    const [px, py] = pointAlongPolyline(basePts, cycle);
+    const glow = ctx.createRadialGradient(px, py, 1, px, py, sw * 4.2);
+    glow.addColorStop(0, "#ffffff");
+    glow.addColorStop(0.38, color);
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.save();
+    ctx.globalAlpha = 0.85 * baseAlpha;
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(px, py, sw * 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 /**
- * Authentic double-pass hand-sketched chalk stroke.
- * Looks organic, warm, tactile, and razor-sharp on deep #050806 blackboard.
+ * Authentic double-pass hand-sketched chalk stroke OR razor-sharp futuristic vector line
+ * controlled by `sketchiness` (0 = crisp CAD/HUD, 1 = classic chalk) with optional neon glow.
  */
 function strokeChalkPolyline(
   ctx: CanvasRenderingContext2D,
@@ -429,7 +813,10 @@ function strokeChalkPolyline(
   alpha: number,
   seed: number,
   dashed = false,
-  highlighter = false
+  highlighter = false,
+  sketchiness = 1,
+  glowBlur = 0,
+  glowColor?: string
 ) {
   if (pts.length < 2 || alpha <= 0.01) return;
 
@@ -451,24 +838,30 @@ function strokeChalkPolyline(
     ctx.setLineDash([width * 3.4, width * 2.5]);
   }
 
+  if (glowBlur > 0) {
+    ctx.shadowColor = glowColor ?? color;
+    ctx.shadowBlur = glowBlur;
+  }
+
   // Pass 1: subtle soft color halo for high-contrast studio pop on pure black
-  ctx.globalAlpha = alpha * 0.16;
-  ctx.strokeStyle = color;
+  ctx.globalAlpha = alpha * (glowBlur > 0 ? 0.24 : 0.16);
+  ctx.strokeStyle = glowColor ?? color;
   ctx.lineWidth = width * 2.25;
   tracePolyline(ctx, pts);
   ctx.stroke();
 
-  // Pass 2: primary chalk stroke
-  ctx.globalAlpha = alpha * 0.94;
+  // Pass 2: primary chalk / vector stroke
+  ctx.globalAlpha = alpha * 0.96;
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   tracePolyline(ctx, pts);
   ctx.stroke();
 
-  // Pass 3: subtle offset second hand-sketch pass (sells real hand-drawn character!)
-  if (!dashed && pts.length >= 3) {
-    const sketchOffset = buildChalkPath(pts, seed ^ 0x9931, 0.95, 28);
-    ctx.globalAlpha = alpha * 0.42;
+  // Pass 3: subtle offset second hand-sketch pass when sketchiness > 0.18
+  if (!dashed && pts.length >= 3 && sketchiness > 0.18) {
+    ctx.shadowBlur = 0;
+    const sketchOffset = buildChalkPath(pts, seed ^ 0x9931, 0.95 * sketchiness, 28);
+    ctx.globalAlpha = alpha * 0.42 * Math.min(1, sketchiness);
     ctx.strokeStyle = color;
     ctx.lineWidth = Math.max(1, width * 0.56);
     tracePolyline(ctx, sketchOffset);
@@ -1151,6 +1544,598 @@ function drawGraph(
   }
 }
 
+function drawBackdrop(
+  ctx: CanvasRenderingContext2D,
+  el: DrawlelElement,
+  progress: number,
+  opts: RenderOptions,
+  seed: number
+) {
+  const isLight = Boolean(opts.isLight);
+  const kind = el.backdropKind ?? "radial-glow";
+  const color = el.stroke ?? (isLight ? "#15803d" : "#4ade80");
+  const secondary = el.secondaryColor
+    ? isLight
+      ? adaptColorForTheme(el.secondaryColor, true)
+      : el.secondaryColor
+    : isLight
+      ? "#1d4ed8"
+      : "#5b8cff";
+  const intensity = Math.max(0.08, Math.min(1.5, el.intensity ?? 0.7));
+  const baseAlpha = (el.opacity ?? 1) * Math.min(1, progress * 1.15);
+  const speed = el.speed ?? 1;
+  const cx = el.x + el.width / 2;
+  const cy = el.y + el.height / 2;
+  const maxR = Math.max(40, Math.min(el.width, el.height) * 0.5);
+  const fadeEdge = el.fadeEdge !== false;
+  const loopsOn = opts.loopsEnabled !== false && el.animated !== false;
+  const t = loopsOn ? (opts.nowMs / 1000) * speed : 0;
+
+  if (baseAlpha <= 0.005) return;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(el.x, el.y, el.width, el.height);
+  ctx.clip();
+  ctx.globalAlpha = baseAlpha;
+
+  if (kind === "radial-glow") {
+    const r = Math.max(el.width, el.height) * 0.52;
+    const pulse = el.pulseGlow ? computePulseGlowFactor(opts.nowMs, seed, true) : 1;
+    const g = ctx.createRadialGradient(cx, cy, r * 0.04, cx, cy, r);
+    g.addColorStop(0, hexToRgba(color, (isLight ? 0.14 : 0.24) * intensity * pulse));
+    g.addColorStop(0.42, hexToRgba(secondary, (isLight ? 0.06 : 0.1) * intensity * pulse));
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(el.x, el.y, el.width, el.height);
+    ctx.restore();
+    return;
+  }
+
+  if (kind === "vignette") {
+    const rOuter = Math.hypot(el.width, el.height) * 0.56;
+    const g = ctx.createRadialGradient(cx, cy, rOuter * 0.28, cx, cy, rOuter);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(1, hexToRgba(isLight ? "#18181b" : "#000000", 0.52 * intensity));
+    ctx.fillStyle = g;
+    ctx.fillRect(el.x, el.y, el.width, el.height);
+    ctx.restore();
+    return;
+  }
+
+  if (kind === "dot-grid") {
+    const gs = Math.max(20, el.gridSize ?? 42);
+    const cols = Math.ceil(el.width / gs);
+    const rows = Math.ceil(el.height / gs);
+    ctx.fillStyle = color;
+    for (let ix = 0; ix <= cols; ix++) {
+      for (let iy = 0; iy <= rows; iy++) {
+        const px = el.x + ix * gs;
+        const py = el.y + iy * gs;
+        let a = (isLight ? 0.22 : 0.28) * intensity;
+        if (fadeEdge) {
+          const dist = Math.hypot((px - cx) / (el.width * 0.52), (py - cy) / (el.height * 0.52));
+          if (dist > 1) continue;
+          a *= Math.max(0, 1 - dist * dist);
+        }
+        ctx.globalAlpha = baseAlpha * a;
+        ctx.beginPath();
+        ctx.arc(px, py, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === "blueprint-grid" || kind === "iso-grid") {
+    const gs = Math.max(24, el.gridSize ?? 48);
+    if (kind === "blueprint-grid") {
+      const cols = Math.ceil(el.width / gs);
+      const rows = Math.ceil(el.height / gs);
+      for (let i = 0; i <= cols; i++) {
+        const px = el.x + i * gs;
+        const major = i % 4 === 0;
+        ctx.strokeStyle = hexToRgba(color, (major ? 0.19 : 0.08) * intensity * (isLight ? 0.85 : 1));
+        ctx.lineWidth = major ? 1.4 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(px, el.y);
+        ctx.lineTo(px, el.y + el.height);
+        ctx.stroke();
+      }
+      for (let j = 0; j <= rows; j++) {
+        const py = el.y + j * gs;
+        const major = j % 4 === 0;
+        ctx.strokeStyle = hexToRgba(color, (major ? 0.19 : 0.08) * intensity * (isLight ? 0.85 : 1));
+        ctx.lineWidth = major ? 1.4 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(el.x, py);
+        ctx.lineTo(el.x + el.width, py);
+        ctx.stroke();
+      }
+      // Subtle center crosshairs
+      ctx.strokeStyle = hexToRgba(color, 0.24 * intensity);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - 18, cy);
+      ctx.lineTo(cx + 18, cy);
+      ctx.moveTo(cx, cy - 18);
+      ctx.lineTo(cx, cy + 18);
+      ctx.stroke();
+    } else {
+      // 30-degree isometric construction grid
+      const span = el.width + el.height * 2;
+      const slope = Math.tan(Math.PI / 6);
+      ctx.strokeStyle = hexToRgba(color, (isLight ? 0.11 : 0.13) * intensity);
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      for (let dx = -span; dx < span; dx += gs) {
+        ctx.moveTo(el.x + dx, el.y);
+        ctx.lineTo(el.x + dx + el.height / slope, el.y + el.height);
+        ctx.moveTo(el.x + dx, el.y + el.height);
+        ctx.lineTo(el.x + dx + el.height / slope, el.y);
+      }
+      ctx.stroke();
+    }
+    if (fadeEdge) {
+      const bg = opts.backgroundColor ?? (isLight ? "#f6f4ef" : "#050806");
+      const maskR = Math.max(el.width, el.height) * 0.56;
+      const fade = ctx.createRadialGradient(cx, cy, maskR * 0.26, cx, cy, maskR);
+      fade.addColorStop(0, "rgba(0,0,0,0)");
+      fade.addColorStop(1, hexToRgba(bg, 0.94));
+      ctx.fillStyle = fade;
+      ctx.fillRect(el.x, el.y, el.width, el.height);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === "orbit-rings") {
+    const ringCount = Math.max(2, Math.min(7, el.rings ?? 4));
+    // Soft core aura
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR * 0.85);
+    g.addColorStop(0, hexToRgba(color, (isLight ? 0.1 : 0.18) * intensity));
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, maxR * 0.85, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let i = 1; i <= ringCount; i++) {
+      const r = (maxR * i) / ringCount;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(t * (i % 2 === 0 ? 0.16 : -0.11));
+      ctx.strokeStyle = hexToRgba(i % 2 === 0 ? secondary : color, (0.34 - i * 0.03) * intensity);
+      ctx.lineWidth = i === ringCount ? 1.8 : 1.5;
+      ctx.setLineDash(i % 2 === 0 ? [10, 12] : []);
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Tiny orbital satellite node
+      const satA = i * 1.45;
+      ctx.setLineDash([]);
+      ctx.fillStyle = i % 2 === 0 ? secondary : color;
+      if (!isLight) {
+        ctx.shadowColor = ctx.fillStyle;
+        ctx.shadowBlur = 12;
+      }
+      ctx.beginPath();
+      ctx.arc(Math.cos(satA) * r, Math.sin(satA) * r, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === "radar") {
+    const ringCount = Math.max(2, Math.min(6, el.rings ?? 4));
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR);
+    g.addColorStop(0, hexToRgba(color, (isLight ? 0.08 : 0.14) * intensity));
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crosshairs
+    ctx.strokeStyle = hexToRgba(color, 0.22 * intensity);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - maxR, cy);
+    ctx.lineTo(cx + maxR, cy);
+    ctx.moveTo(cx, cy - maxR);
+    ctx.lineTo(cx, cy + maxR);
+    ctx.stroke();
+
+    // Concentric range rings
+    for (let i = 1; i <= ringCount; i++) {
+      const r = (maxR * i) / ringCount;
+      ctx.strokeStyle = hexToRgba(color, (i === ringCount ? 0.55 : 0.26) * intensity);
+      ctx.lineWidth = i === ringCount ? 2.4 : 1.4;
+      ctx.setLineDash(i === ringCount ? [] : [6, 8]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Rotating sweep wedge
+    const sweepAngle = t * 0.85 - Math.PI / 4;
+    const sweepSpan = 0.62;
+    const slices = 12;
+    for (let s = 0; s < slices; s++) {
+      const frac = s / slices;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(
+        cx,
+        cy,
+        maxR * 0.99,
+        sweepAngle - sweepSpan * (1 - frac),
+        sweepAngle - sweepSpan * (1 - (s + 1) / slices)
+      );
+      ctx.closePath();
+      ctx.fillStyle = hexToRgba(color, 0.24 * frac * intensity);
+      ctx.fill();
+    }
+    // Leading radar needle
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.6;
+    if (!isLight) {
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14;
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(sweepAngle) * maxR, cy + Math.sin(sweepAngle) * maxR);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (kind === "horizon") {
+    const horizonY = el.y + el.height * 0.36;
+    // Ambient glow along horizon line
+    const glow = ctx.createLinearGradient(0, horizonY - 90, 0, horizonY + 120);
+    glow.addColorStop(0, "rgba(0,0,0,0)");
+    glow.addColorStop(0.45, hexToRgba(color, (isLight ? 0.14 : 0.24) * intensity));
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(el.x, horizonY - 90, el.width, 210);
+
+    // Perspective vertical rays
+    ctx.strokeStyle = hexToRgba(color, (isLight ? 0.22 : 0.26) * intensity);
+    ctx.lineWidth = 1.4;
+    const rays = 14;
+    for (let i = -rays; i <= rays; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cx + i * (el.width * 0.015), horizonY);
+      ctx.lineTo(cx + i * (el.width * 0.12), el.y + el.height);
+      ctx.stroke();
+    }
+
+    // Perspective receding horizontal lines
+    const hLines = 9;
+    const phase = (t * 0.22) % 1;
+    for (let i = 0; i < hLines; i++) {
+      const f = ((i + phase) / hLines);
+      const yy = horizonY + Math.pow(f, 2.2) * (el.y + el.height - horizonY);
+      ctx.strokeStyle = hexToRgba(secondary, (0.08 + 0.26 * f) * intensity);
+      ctx.beginPath();
+      ctx.moveTo(el.x, yy);
+      ctx.lineTo(el.x + el.width, yy);
+      ctx.stroke();
+    }
+
+    // Horizon laser rule
+    ctx.strokeStyle = hexToRgba(color, 0.72 * intensity);
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(el.x, horizonY);
+    ctx.lineTo(el.x + el.width, horizonY);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (kind === "waveform") {
+    const waves = [
+      { col: color, amp: el.height * 0.26, freq: 2.6, phase: t * 1.6, w: 3.2, a: 0.78 },
+      { col: secondary, amp: el.height * 0.18, freq: 4.1, phase: -t * 1.1 + 1.2, w: 2.2, a: 0.52 },
+      { col: color, amp: el.height * 0.1, freq: 6.4, phase: t * 2.2 + 2.4, w: 1.5, a: 0.34 },
+    ];
+    // Subtle baseline grid
+    ctx.strokeStyle = hexToRgba(color, 0.14 * intensity);
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([6, 8]);
+    ctx.beginPath();
+    ctx.moveTo(el.x, cy);
+    ctx.lineTo(el.x + el.width, cy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    for (const wv of waves) {
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(wv.col, wv.a * intensity);
+      ctx.lineWidth = wv.w;
+      if (!isLight) {
+        ctx.shadowColor = wv.col;
+        ctx.shadowBlur = 12;
+      }
+      ctx.beginPath();
+      const steps = 84;
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const env = Math.sin(u * Math.PI);
+        const px = el.x + u * el.width;
+        const py = cy + Math.sin(u * Math.PI * 2 * wv.freq + wv.phase) * wv.amp * env;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // circuit-mesh: deterministic routed Manhattan PCB traces + glowing via nodes
+  const rand = mulberry32(seed ^ 0x51c7);
+  const traces = Math.max(8, Math.min(20, Math.round(el.width / 120)));
+  for (let i = 0; i < traces; i++) {
+    const startLeft = i % 2 === 0;
+    const x0 = startLeft ? el.x + 24 : el.x + el.width - 24;
+    const y0 = el.y + 30 + rand() * (el.height - 60);
+    const len1 = el.width * (0.1 + rand() * 0.22);
+    const dir = startLeft ? 1 : -1;
+    const x1 = x0 + dir * len1;
+    const y2 = y0 + (rand() > 0.5 ? 1 : -1) * (36 + rand() * 96);
+    const x2 = x1 + dir * (40 + rand() * 140);
+    const pts: Array<[number, number]> = [
+      [x0, y0],
+      [x1, y0],
+      [x1 + dir * 22, y2],
+      [x2, y2],
+    ];
+    const tc = i % 3 === 0 ? secondary : color;
+    ctx.strokeStyle = hexToRgba(tc, (isLight ? 0.16 : 0.2) * intensity);
+    ctx.lineWidth = 1.7;
+    tracePolyline(ctx, pts);
+    ctx.stroke();
+
+    // Glowing via terminal dot
+    ctx.fillStyle = hexToRgba(tc, (isLight ? 0.3 : 0.45) * intensity);
+    ctx.beginPath();
+    ctx.arc(x2, y2, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle moving signal blip along selected traces
+    if (loopsOn && i % 3 === 0) {
+      const cycle = ((opts.nowMs / 3600) + i * 0.19) % 1;
+      const [bx, by] = pointAlongPolyline(pts, cycle);
+      ctx.fillStyle = tc;
+      ctx.beginPath();
+      ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawPathElement(
+  ctx: CanvasRenderingContext2D,
+  el: DrawlelElement,
+  progress: number,
+  opts: RenderOptions,
+  seed: number,
+  styleDefaults: VisualStyleDefaults
+) {
+  const isLight = Boolean(opts.isLight);
+  const layers: PathSubLayer[] =
+    el.paths && el.paths.length > 0
+      ? el.paths
+      : el.d
+        ? [
+            {
+              d: el.d,
+              stroke: el.stroke,
+              fill: el.fill,
+              fillStyle: el.fillStyle,
+              gradientTo: el.gradientTo,
+              strokeWidth: el.strokeWidth,
+              dashed: el.dashed,
+              opacity: el.opacity,
+              glow: el.glow,
+              glowColor: el.glowColor,
+              closed: el.closed,
+              animated: el.animated,
+              pulseCount: el.pulseCount,
+              pulseStyle: el.pulseStyle,
+            },
+          ]
+        : [];
+
+  if (layers.length === 0) return;
+
+  // Compute shared viewBox once (explicit or auto-fitted from combined layers)
+  let vb: [number, number, number, number] | null = el.viewBox ?? null;
+  if (!vb) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const layer of layers) {
+      const b = getSvgPathBounds(layer.d);
+      if (!b) continue;
+      minX = Math.min(minX, b.minX);
+      minY = Math.min(minY, b.minY);
+      maxX = Math.max(maxX, b.maxX);
+      maxY = Math.max(maxY, b.maxY);
+    }
+    vb = Number.isFinite(minX)
+      ? [minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY)]
+      : [0, 0, Math.max(1, el.width), Math.max(1, el.height)];
+  }
+
+  const targetRect = {
+    x: el.x,
+    y: el.y,
+    width: Math.max(1, el.width || vb[2]),
+    height: Math.max(1, el.height || vb[3]),
+  };
+  const sketchiness = resolveSketchiness(el, styleDefaults);
+  const baseAlpha = el.opacity ?? 1;
+  const totalLayers = layers.length;
+
+  layers.forEach((layer, lIdx) => {
+    const parsed = parseSvgPath(layer.d);
+    if (parsed.subpaths.length === 0) return;
+    const rawColor = layer.stroke ?? el.stroke ?? "#4ade80";
+    const strokeColor = isLight ? adaptColorForTheme(rawColor, true) : rawColor;
+    const rawGradTo = layer.gradientTo ?? el.gradientTo;
+    const gradTo = rawGradTo && isLight ? adaptColorForTheme(rawGradTo, true) : rawGradTo;
+    const rawFill = layer.fill ?? el.fill;
+    const fillColor = rawFill && isLight && rawFill.startsWith("#") ? adaptColorForTheme(rawFill, true) : rawFill;
+    const sw = layer.strokeWidth ?? el.strokeWidth ?? 3;
+    const layerAlpha = baseAlpha * (layer.opacity ?? 1);
+    const fillStyle: DrawlelFillStyle =
+      layer.fillStyle ?? el.fillStyle ?? (fillColor ? "solid" : "none");
+    const layerGlowBlur = layer.glow === false
+      ? 0
+      : getEffectiveGlowBlur(
+          { ...el, glow: layer.glow ?? el.glow, glowColor: layer.glowColor ?? el.glowColor },
+          styleDefaults,
+          isLight,
+          opts.nowMs,
+          seed + lIdx * 13,
+          18
+        );
+
+    // Progressive stagger across multi-layer artwork
+    const span = 1 / Math.max(1, totalLayers);
+    const startT = lIdx * span * 0.65;
+    const endT = startT + span * 0.35 + (1 - 0.65) * 0.5;
+    const layerProgress =
+      progress >= 0.999
+        ? 1
+        : Math.max(0, Math.min(1, (progress - startT) / Math.max(0.05, endT - startT)));
+    if (layerProgress <= 0.005) return;
+
+    const mapped = parsed.subpaths.map((sp) => ({
+      pts: mapPointsToRect(sp.points, vb!, targetRect),
+      closed: layer.closed ?? sp.closed,
+    }));
+
+    // Fill closed subpaths cleanly
+    if (fillStyle !== "none") {
+      const closedSubpaths = mapped.filter((sp) => sp.closed || sp.pts.length >= 3);
+      if (closedSubpaths.length > 0) {
+        ctx.save();
+        ctx.globalAlpha = layerAlpha * Math.min(1, layerProgress * 1.15);
+        ctx.beginPath();
+        for (const sp of closedSubpaths) {
+          if (sp.pts.length < 2) continue;
+          ctx.moveTo(sp.pts[0][0], sp.pts[0][1]);
+          for (let i = 1; i < sp.pts.length; i++) ctx.lineTo(sp.pts[i][0], sp.pts[i][1]);
+          ctx.closePath();
+        }
+        drawFilledSurface(
+          ctx,
+          targetRect.x,
+          targetRect.y,
+          targetRect.width,
+          targetRect.height,
+          strokeColor,
+          fillColor,
+          fillStyle,
+          gradTo,
+          seed + lIdx * 29,
+          isLight
+        );
+        ctx.restore();
+      }
+    }
+
+    // Stroke subpaths with progressive draw-on + optional neon glow + pulses
+    mapped.forEach((sp, sIdx) => {
+      const chalkPts =
+        sketchiness > 0.12
+          ? buildChalkPath(sp.pts, seed + lIdx * 37 + sIdx * 7, 1.0 * sketchiness, 22)
+          : sp.pts;
+      const sliced = slicePolylineByProgress(chalkPts, layerProgress);
+      strokeChalkPolyline(
+        ctx,
+        sliced.pts,
+        strokeColor,
+        sw,
+        layerAlpha,
+        seed + lIdx * 37 + sIdx * 7,
+        Boolean(layer.dashed ?? el.dashed),
+        false,
+        sketchiness,
+        layerGlowBlur,
+        layer.glowColor ?? el.glowColor
+      );
+
+      // Glowing stylus tip during draw-on reveal
+      if (layerProgress > 0.04 && layerProgress < 0.96 && sliced.endPoint) {
+        const [tx, ty] = sliced.endPoint;
+        const glow = ctx.createRadialGradient(tx, ty, 1, tx, ty, 16);
+        glow.addColorStop(0, "#ffffff");
+        glow.addColorStop(0.4, strokeColor);
+        glow.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.save();
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Traveling signal pulses along completed animated path layers
+      const layerAnimated = layer.animated ?? el.animated;
+      if (
+        opts.arrowEffectsEnabled !== false &&
+        layerAnimated &&
+        layerProgress > 0.95 &&
+        sp.pts.length >= 2
+      ) {
+        drawTravelingPulses(
+          ctx,
+          sp.pts,
+          strokeColor,
+          sw,
+          layerAlpha,
+          opts.nowMs,
+          seed + lIdx * 19 + sIdx * 11,
+          layer.pulseCount ?? el.pulseCount ?? 1,
+          layer.pulseStyle ?? el.pulseStyle ?? "beam",
+          el.pulseSpeedMs ?? DEFAULT_ARROW_PULSE_PERIOD_MS
+        );
+      }
+    });
+  });
+
+  // Optional label beneath/inside vector artwork
+  if (el.label) {
+    ctx.save();
+    ctx.globalAlpha = baseAlpha * progress;
+    ctx.fillStyle = el.textColor ?? (isLight ? "#18181b" : "#f4f7f5");
+    const fSize = el.fontSize ?? 24;
+    ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? true);
+    drawWrappedText(
+      ctx,
+      el.label,
+      el.x,
+      el.y + targetRect.height + 12,
+      targetRect.width,
+      fSize,
+      el.align ?? "center"
+    );
+    ctx.restore();
+  }
+}
+
 function drawElement(
   ctx: CanvasRenderingContext2D,
   el: DrawlelElement,
@@ -1158,6 +2143,9 @@ function drawElement(
   opts: RenderOptions
 ) {
   const isLight = Boolean(opts.isLight);
+  const { defaults: styleDefaults } = resolveVisualStyle(opts.visualStyle);
+  const sketchiness = resolveSketchiness(el, styleDefaults);
+  const glowBlur = getEffectiveGlowBlur(el, styleDefaults, isLight, opts.nowMs, el.seed ?? hashId(el.id), 18);
   const baseAlpha = (el.opacity ?? 1) * (el.type === "text" ? progress : 1);
   if (baseAlpha <= 0.005 || progress <= 0.001) return;
 
@@ -1189,6 +2177,16 @@ function drawElement(
     return;
   }
 
+  if (el.type === "backdrop") {
+    drawBackdrop(ctx, el, progress, opts, seed);
+    return;
+  }
+
+  if (el.type === "path") {
+    drawPathElement(ctx, el, progress, opts, seed, styleDefaults);
+    return;
+  }
+
   if (el.type === "graph") {
     drawGraph(ctx, el, progress, seed, Boolean(opts.isLight));
     return;
@@ -1196,55 +2194,102 @@ function drawElement(
 
   if (el.type === "rect") {
     const r = el.radius ?? 14;
-    const fillStyle = el.fillStyle ?? (el.fill ? "hachure" : "none");
+    const fillStyle: DrawlelFillStyle = el.fillStyle ?? (el.fill ? "hachure" : "none");
+    const cornerStyle = el.cornerStyle ?? "rounded";
+
+    if (el.depth && el.depth > 0 && progress > 0.1) {
+      drawShapeDepthSlab(
+        ctx,
+        el.x,
+        el.y,
+        el.width,
+        el.height,
+        el.depth,
+        strokeColor,
+        baseAlpha * Math.min(1, progress * 1.15),
+        isLight
+      );
+    }
 
     if (fillStyle !== "none") {
       ctx.save();
       ctx.globalAlpha = baseAlpha * Math.min(1, progress * 1.15);
-      ctx.beginPath();
-      ctx.roundRect(el.x, el.y, el.width, el.height, r);
-      if (fillStyle === "solid") {
-        ctx.fillStyle = opts.isLight
-          ? "#ffffff"
-          : (el.fill ?? "rgba(18, 28, 22, 0.88)");
-        ctx.fill();
+      traceShapePath(ctx, el.x, el.y, el.width, el.height, r, cornerStyle);
+      drawFilledSurface(
+        ctx,
+        el.x,
+        el.y,
+        el.width,
+        el.height,
+        strokeColor,
+        el.fill,
+        fillStyle,
+        el.gradientTo ? (isLight ? adaptColorForTheme(el.gradientTo, true) : el.gradientTo) : undefined,
+        seed,
+        isLight
+      );
+      ctx.restore();
+    }
+
+    // Optional glowing accent bar along top or left edge
+    if (el.accentBar && el.accentBar !== "none" && progress > 0.15) {
+      ctx.save();
+      ctx.globalAlpha = baseAlpha * Math.min(1, progress * 1.2);
+      ctx.fillStyle = strokeColor;
+      if (glowBlur > 0) {
+        ctx.shadowColor = el.glowColor ?? strokeColor;
+        ctx.shadowBlur = glowBlur * 0.8;
+      }
+      if (el.accentBar === "top") {
+        ctx.fillRect(el.x + 12, el.y + 1, Math.max(0, el.width - 24), 4);
       } else {
-        ctx.fillStyle = opts.isLight ? "#ffffff" : "#080c0a";
-        ctx.fill();
-        ctx.clip();
-        drawChalkHachureFill(
-          ctx,
-          el.x,
-          el.y,
-          el.width,
-          el.height,
-          strokeColor,
-          0.16,
-          seed,
-          fillStyle === "cross-hatch",
-          14
-        );
+        ctx.fillRect(el.x + 1, el.y + 12, 5, Math.max(0, el.height - 24));
       }
       ctx.restore();
     }
 
-    const outlinePts = roundedRectPoints(el.x, el.y, el.width, el.height, r);
-    const chalkPts = buildChalkPath(outlinePts, seed, 1.2, 26);
+    const outlinePts = shapeOutlinePoints(el.x, el.y, el.width, el.height, r, cornerStyle);
+    const chalkPts = sketchiness > 0.12 ? buildChalkPath(outlinePts, seed, 1.2 * sketchiness, 26) : outlinePts;
     const sliced = slicePolylineByProgress(chalkPts, progress);
     strokeChalkPolyline(
       ctx,
       sliced.pts,
       strokeColor,
-      sw,
-      baseAlpha,
+      cornerStyle === "brackets" ? Math.max(1.2, sw * 0.45) : sw,
+      cornerStyle === "brackets" ? baseAlpha * 0.42 : baseAlpha,
       seed,
-      el.dashed
+      el.dashed,
+      false,
+      sketchiness,
+      cornerStyle === "brackets" ? 0 : glowBlur,
+      el.glowColor
     );
 
-    // Optional visual metaphor chalk icon inside left side of card!
+    if (cornerStyle === "brackets" || cornerStyle === "blueprint") {
+      drawCornerAccents(
+        ctx,
+        el.x,
+        el.y,
+        el.width,
+        el.height,
+        cornerStyle,
+        strokeColor,
+        sw,
+        baseAlpha * progress,
+        glowBlur
+      );
+    }
+
+    // Optional visual metaphor chalk icon inside card (left, top, or center)
     const hasIcon = Boolean(el.icon);
-    const iconSize = Math.min(62, el.height * 0.44, el.width * 0.2);
-    const iconPad = hasIcon ? iconSize + 30 : 0;
+    const iconPlacement = el.iconPlacement ?? "left";
+    const scaleFactor = el.iconScale ?? 1;
+    const iconSize = Math.min(
+      iconPlacement === "top" || iconPlacement === "center" ? 96 : 62,
+      el.height * (iconPlacement === "center" ? 0.56 : 0.44),
+      el.width * (iconPlacement === "center" ? 0.56 : 0.28)
+    ) * scaleFactor;
+    const iconPad = hasIcon && iconPlacement === "left" ? iconSize + 30 : 0;
 
     let computedTextY = el.y + el.height * 0.5;
     let labelHeight = 0;
@@ -1256,8 +2301,8 @@ function drawElement(
       const fSize = el.fontSize ?? 32;
       ctx.font = getFontCss(el.fontFamily ?? "chalk", fSize, el.bold ?? true);
       const padX = Math.min(32, el.width * 0.08);
-      const textX = el.x + padX + (hasIcon ? iconPad * 0.92 : 0);
-      const textW = Math.max(40, el.width - padX * 2 - (hasIcon ? iconPad * 0.92 : 0));
+      const textX = el.x + padX + (hasIcon && iconPlacement === "left" ? iconPad * 0.92 : 0);
+      const textW = Math.max(40, el.width - padX * 2 - (hasIcon && iconPlacement === "left" ? iconPad * 0.92 : 0));
 
       // Pre-measure wrapped label line count so multi-line titles NEVER collide with sublabel!
       const rawLines = el.label.split("\n");
@@ -1286,11 +2331,12 @@ function drawElement(
         : 0;
       const totalBlockH = estLabelH + estSubH;
       const hasBottomBadgeSpace = el.height >= 400;
-      const verticalBias = hasBottomBadgeSpace ? 0.36 : 0.5;
+      const verticalBias = iconPlacement === "top" && hasIcon ? 0.68 : hasBottomBadgeSpace ? 0.36 : 0.5;
       computedTextY = Math.max(
-        el.y + 24,
+        el.y + (iconPlacement === "top" && hasIcon ? iconSize + 44 : 24),
         el.y + el.height * verticalBias - totalBlockH / 2
       );
+      const textAlign = el.align ?? (hasIcon && iconPlacement === "left" ? "left" : "center");
 
       labelHeight = drawWrappedText(
         ctx,
@@ -1299,7 +2345,7 @@ function drawElement(
         computedTextY,
         textW,
         fSize,
-        el.align ?? (hasIcon ? "left" : "center")
+        textAlign
       );
       if (el.sublabel) {
         ctx.fillStyle = isLight ? "#57534e" : "#98a8a0";
@@ -1311,19 +2357,24 @@ function drawElement(
           computedTextY + labelHeight + 14,
           textW,
           subSize,
-          el.align ?? (hasIcon ? "left" : "center")
+          textAlign
         );
       }
       ctx.restore();
     }
 
     if (el.icon && progress > 0.2) {
-      const iconX = el.label
-        ? el.x + 32 + iconSize / 2
-        : el.x + el.width / 2;
-      const iconY = el.label
-        ? computedTextY + Math.max(iconSize / 2, labelHeight * 0.55)
-        : el.y + el.height / 2;
+      let iconX = el.x + el.width / 2;
+      let iconY = el.y + el.height / 2;
+      if (el.label) {
+        if (iconPlacement === "top") {
+          iconX = el.x + el.width / 2;
+          iconY = Math.max(el.y + iconSize * 0.5 + 26, computedTextY - iconSize * 0.62 - 12);
+        } else if (iconPlacement === "left") {
+          iconX = el.x + 32 + iconSize / 2;
+          iconY = computedTextY + Math.max(iconSize / 2, labelHeight * 0.55);
+        }
+      }
       drawChalkIcon(
         ctx,
         el.icon,
@@ -1331,7 +2382,8 @@ function drawElement(
         iconY,
         iconSize,
         el.iconColor ?? strokeColor,
-        baseAlpha * progress
+        baseAlpha * progress,
+        { glow: glowBlur > 0, fillAccent: glowBlur > 0 || el.cornerStyle === "brackets" }
       );
     }
     return;
@@ -1349,17 +2401,19 @@ function drawElement(
       ctx.globalAlpha = baseAlpha * progress;
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      if (fillStyle === "solid") {
-        ctx.fillStyle = opts.isLight
-          ? "#ffffff"
-          : (el.fill ?? "rgba(18, 28, 22, 0.85)");
-        ctx.fill();
-      } else {
-        ctx.fillStyle = opts.isLight ? "#ffffff" : "#080c0a";
-        ctx.fill();
-        ctx.clip();
-        drawChalkHachureFill(ctx, el.x, el.y, el.width, el.height, strokeColor, 0.16, seed, fillStyle === "cross-hatch", 14);
-      }
+      drawFilledSurface(
+        ctx,
+        el.x,
+        el.y,
+        el.width,
+        el.height,
+        strokeColor,
+        el.fill,
+        fillStyle,
+        el.gradientTo ? (isLight ? adaptColorForTheme(el.gradientTo, true) : el.gradientTo) : undefined,
+        seed,
+        isLight
+      );
       ctx.restore();
     }
 
@@ -1368,7 +2422,7 @@ function drawElement(
       const a = -Math.PI / 2 + (Math.PI * 2 * i) / 40;
       rawPts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
     }
-    const chalkPts = buildChalkPath(rawPts, seed, 1.3, 18);
+    const chalkPts = sketchiness > 0.12 ? buildChalkPath(rawPts, seed, 1.3 * sketchiness, 18) : rawPts;
     strokeChalkPolyline(
       ctx,
       slicePolylineByProgress(chalkPts, progress).pts,
@@ -1376,11 +2430,24 @@ function drawElement(
       sw,
       baseAlpha,
       seed,
-      el.dashed
+      el.dashed,
+      false,
+      sketchiness,
+      glowBlur,
+      el.glowColor
     );
 
     if (el.icon && progress > 0.2) {
-      drawChalkIcon(ctx, el.icon, cx, el.label ? cy - 22 : cy, Math.min(54, el.width * 0.42), el.iconColor ?? strokeColor, baseAlpha * progress);
+      drawChalkIcon(
+        ctx,
+        el.icon,
+        cx,
+        el.label ? cy - 22 : cy,
+        Math.min(54, el.width * 0.42) * (el.iconScale ?? 1),
+        el.iconColor ?? strokeColor,
+        baseAlpha * progress,
+        { glow: glowBlur > 0, fillAccent: glowBlur > 0 }
+      );
     }
 
     if (el.label) {
@@ -1432,18 +2499,30 @@ function drawElement(
       [el.x, cy],
       [cx, el.y],
     ];
-    ctx.save();
-    ctx.globalAlpha = baseAlpha * progress;
-    ctx.beginPath();
-    tracePolyline(ctx, poly);
-    ctx.closePath();
-    ctx.fillStyle = isLight ? "#ffffff" : "#080c0a";
-    ctx.fill();
-    ctx.clip();
-    drawChalkHachureFill(ctx, el.x, el.y, el.width, el.height, strokeColor, 0.16, seed, false, 14);
-    ctx.restore();
+    const diamondFillStyle: DrawlelFillStyle = el.fillStyle ?? "hachure";
+    if (diamondFillStyle !== "none") {
+      ctx.save();
+      ctx.globalAlpha = baseAlpha * progress;
+      ctx.beginPath();
+      tracePolyline(ctx, poly);
+      ctx.closePath();
+      drawFilledSurface(
+        ctx,
+        el.x,
+        el.y,
+        el.width,
+        el.height,
+        strokeColor,
+        el.fill,
+        diamondFillStyle,
+        el.gradientTo ? (isLight ? adaptColorForTheme(el.gradientTo, true) : el.gradientTo) : undefined,
+        seed,
+        isLight
+      );
+      ctx.restore();
+    }
 
-    const chalkPts = buildChalkPath(poly, seed, 1.2, 22);
+    const chalkPts = sketchiness > 0.12 ? buildChalkPath(poly, seed, 1.2 * sketchiness, 22) : poly;
     strokeChalkPolyline(
       ctx,
       slicePolylineByProgress(chalkPts, progress).pts,
@@ -1451,7 +2530,11 @@ function drawElement(
       sw,
       baseAlpha,
       seed,
-      el.dashed
+      el.dashed,
+      false,
+      sketchiness,
+      glowBlur,
+      el.glowColor
     );
 
     if (el.icon && progress > 0.2) {
@@ -1460,9 +2543,10 @@ function drawElement(
         el.icon,
         cx,
         el.label ? cy - 42 : cy,
-        Math.min(48, el.width * 0.18, el.height * 0.22),
+        Math.min(48, el.width * 0.18, el.height * 0.22) * (el.iconScale ?? 1),
         el.iconColor ?? strokeColor,
-        baseAlpha * progress
+        baseAlpha * progress,
+        { glow: glowBlur > 0, fillAccent: glowBlur > 0 }
       );
     }
 
@@ -1509,13 +2593,18 @@ function drawElement(
     const r = el.radius ?? Math.min(12, el.height / 2);
     ctx.save();
     ctx.globalAlpha = baseAlpha * progress;
-    ctx.fillStyle = el.fill ?? "#0b120e";
+    if (glowBlur > 0 && el.glow) {
+      ctx.shadowColor = el.glowColor ?? strokeColor;
+      ctx.shadowBlur = Math.min(16, glowBlur * 0.7);
+    }
+    ctx.fillStyle = el.fill ?? (isLight ? "#ffffff" : "#0b120e");
     ctx.beginPath();
     ctx.roundRect(el.x, el.y, el.width, el.height, r);
     ctx.fill();
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = sw;
     ctx.stroke();
+    ctx.shadowBlur = 0;
 
     if (el.text) {
       const fSize = el.fontSize ?? 19;
@@ -1682,7 +2771,7 @@ function drawElement(
       el.curved && controlPts.length >= 3
         ? smoothSplinePoints(controlPts, 14)
         : controlPts;
-    const chalkPts = buildChalkPath(basePts, seed, 0.9, 20);
+    const chalkPts = sketchiness > 0.12 ? buildChalkPath(basePts, seed, 0.9 * sketchiness, 20) : basePts;
     const sliced = slicePolylineByProgress(chalkPts, progress);
     strokeChalkPolyline(
       ctx,
@@ -1691,7 +2780,11 @@ function drawElement(
       sw,
       baseAlpha,
       seed,
-      el.dashed
+      el.dashed,
+      false,
+      sketchiness,
+      glowBlur,
+      el.glowColor
     );
 
     if (el.type === "arrow" && el.head !== "none" && progress > 0.14) {
@@ -1721,7 +2814,12 @@ function drawElement(
           strokeColor,
           sw,
           baseAlpha,
-          seed + 19
+          seed + 19,
+          false,
+          false,
+          sketchiness,
+          glowBlur,
+          el.glowColor
         );
       }
       ctx.restore();
@@ -1743,25 +2841,23 @@ function drawElement(
       ctx.restore();
     }
 
-    // Subtle living signal pulse moving along completed arrows (independent toggle from chart loops)
+    // Subtle living multi-packet signal pulse moving along completed arrows (independent toggle from chart loops)
     if (
       shouldAnimateArrow(el, opts.arrowEffectsEnabled !== false) &&
       progress > 0.96
     ) {
-      const cycle =
-        (opts.nowMs / DEFAULT_ARROW_PULSE_PERIOD_MS + (seed % 100) / 100) % 1;
-      const [px, py] = pointAlongPolyline(basePts, cycle);
-      const glow = ctx.createRadialGradient(px, py, 1, px, py, sw * 4.2);
-      glow.addColorStop(0, "#ffffff");
-      glow.addColorStop(0.38, strokeColor);
-      glow.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.save();
-      ctx.globalAlpha = 0.85 * baseAlpha;
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(px, py, sw * 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      drawTravelingPulses(
+        ctx,
+        basePts,
+        strokeColor,
+        sw,
+        baseAlpha,
+        opts.nowMs,
+        seed,
+        el.pulseCount ?? 1,
+        el.pulseStyle ?? "dot",
+        el.pulseSpeedMs ?? DEFAULT_ARROW_PULSE_PERIOD_MS
+      );
     }
     return;
   }
@@ -1806,6 +2902,20 @@ export function getElementBounds(el: DrawlelElement): {
       height: Math.max(18, maxY - minY),
     };
   }
+  if (el.type === "path" && (!el.width || !el.height)) {
+    const rawD = el.d ?? el.paths?.[0]?.d;
+    if (rawD) {
+      const b = getSvgPathBounds(rawD);
+      if (b) {
+        return {
+          x: el.x + (el.viewBox ? 0 : b.minX),
+          y: el.y + (el.viewBox ? 0 : b.minY),
+          width: Math.max(24, el.width || b.width),
+          height: Math.max(24, el.height || b.height),
+        };
+      }
+    }
+  }
   return {
     x: el.x,
     y: el.y,
@@ -1820,10 +2930,14 @@ export function renderDrawlelScene(
   opts: RenderOptions
 ) {
   const { viewportW, viewportH, camera } = opts;
+  const effectiveOpts: RenderOptions = {
+    ...opts,
+    visualStyle: opts.visualStyle ?? board.visualStyle ?? "chalk",
+  };
 
   // 1. Matte chalkboard / paper surface with subtle grain
   ctx.save();
-  ctx.fillStyle = opts.grainPattern || opts.backgroundColor || board.background || "#050806";
+  ctx.fillStyle = effectiveOpts.grainPattern || effectiveOpts.backgroundColor || board.background || "#050806";
   ctx.fillRect(0, 0, viewportW, viewportH);
   ctx.restore();
 
@@ -1834,34 +2948,55 @@ export function renderDrawlelScene(
 
   const liveElements = board.elements.filter((el) => !el.isDeleted);
   const frames = liveElements.filter((el) => el.type === "frame");
-  const others = liveElements.filter((el) => el.type !== "frame");
+  const backdrops = liveElements
+    .filter((el) => el.type === "backdrop")
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const others = liveElements.filter((el) => el.type !== "frame" && el.type !== "backdrop");
 
   for (const frameEl of frames) {
-    drawElement(ctx, frameEl, 1, opts);
+    drawElement(ctx, frameEl, 1, effectiveOpts);
+  }
+
+  // Atmospheric backdrop layer always renders behind foreground content
+  const activeIsLight = Boolean(effectiveOpts.isLight);
+  for (const bgEl of backdrops) {
+    const bgProgress =
+      effectiveOpts.animateDrawOn && bgEl.frameId === effectiveOpts.activeFrameId
+        ? Math.min(1, Math.max(0.2, effectiveOpts.sceneElapsedMs / 460))
+        : 1;
+    const renderBg = activeIsLight
+      ? {
+          ...bgEl,
+          stroke: bgEl.stroke ? adaptColorForTheme(bgEl.stroke, true) : undefined,
+          secondaryColor: bgEl.secondaryColor
+            ? adaptColorForTheme(bgEl.secondaryColor, true)
+            : undefined,
+        }
+      : bgEl;
+    drawElement(ctx, renderBg, bgProgress, effectiveOpts);
   }
 
   const activeChildren = others
-    .filter((el) => el.frameId === opts.activeFrameId)
+    .filter((el) => el.frameId === effectiveOpts.activeFrameId)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const rankById = new Map<string, number>();
   activeChildren.forEach((el, idx) => rankById.set(el.id, idx));
 
   // Apply light-mode ink remapping non-destructively when Warm Paper theme is active
-  const activeIsLight = Boolean(opts.isLight);
-  const loopsEnabled = opts.loopsEnabled !== false;
+  const loopsEnabled = effectiveOpts.loopsEnabled !== false;
   for (const el of others) {
     let progress = 1;
     const hasCustomAnim =
-      shouldLoopElement(el, loopsEnabled) || opts.elementAnimStarts.has(el.id);
+      shouldLoopElement(el, loopsEnabled) || effectiveOpts.elementAnimStarts.has(el.id);
     if (
       hasCustomAnim ||
-      (opts.animateDrawOn && el.frameId === opts.activeFrameId)
+      (effectiveOpts.animateDrawOn && el.frameId === effectiveOpts.activeFrameId)
     ) {
       progress = elementDrawProgress(
         el,
         rankById.get(el.id) ?? 0,
         activeChildren.length,
-        opts
+        effectiveOpts
       );
     }
     const renderEl = activeIsLight
@@ -1884,7 +3019,7 @@ export function renderDrawlelScene(
           })),
         }
       : el;
-    drawElement(ctx, renderEl, progress, opts);
+    drawElement(ctx, renderEl, progress, effectiveOpts);
   }
 
   // Temporary auto-fading live speaking ink (drawn crisp, fades out smoothly after holdMs)
@@ -1953,7 +3088,8 @@ export function renderDrawlelScene(
           sel.type === "diamond" ||
           sel.type === "badge" ||
           sel.type === "bar" ||
-          sel.type === "graph")
+          sel.type === "graph" ||
+          sel.type === "path")
       ) {
         const hs = 9 / z;
         const corners = [

@@ -5,6 +5,16 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import {
+  VALID_BACKDROP_KINDS,
+  VALID_CORNER_STYLES,
+  VALID_FILL_STYLES,
+  VALID_ICON_NAMES,
+  VALID_PULSE_STYLES,
+  VALID_VISUAL_STYLES,
+} from "../src/lib/richness.mjs";
+import { validateSvgPath } from "../src/lib/svgPath.mjs";
+import { buildSchematic, SCHEMATIC_CATALOG } from "./schematics.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -99,6 +109,8 @@ const elementSchema = z.object({
     "badge",
     "bar",
     "graph",
+    "path",
+    "backdrop",
   ]),
   x: z.number().describe("X coordinate relative to the target frame's top-left corner (0..1920), unless absoluteCoords is true"),
   y: z.number().describe("Y coordinate relative to the target frame's top-left corner (0..1080), unless absoluteCoords is true"),
@@ -106,7 +118,12 @@ const elementSchema = z.object({
   height: z.number().default(80),
   stroke: z.string().optional(),
   fill: z.string().optional(),
-  fillStyle: z.enum(["hachure", "cross-hatch", "solid", "none"]).optional(),
+  fillStyle: z.enum(VALID_FILL_STYLES).optional(),
+  gradientTo: z.string().optional(),
+  cornerStyle: z.enum(VALID_CORNER_STYLES).optional(),
+  sketchiness: z.number().min(0).max(1.5).optional(),
+  depth: z.number().min(0).max(48).optional(),
+  accentBar: z.enum(["top", "left", "none"]).optional(),
   strokeWidth: z.number().optional(),
   dashed: z.boolean().optional(),
   radius: z.number().optional(),
@@ -121,19 +138,49 @@ const elementSchema = z.object({
   align: z.enum(["left", "center", "right"]).optional(),
   bold: z.boolean().optional(),
   glow: z.boolean().optional(),
+  glowColor: z.string().optional(),
+  glowIntensity: z.number().min(0.2).max(2).optional(),
+  pulseGlow: z.boolean().optional(),
   underline: z.boolean().optional(),
-  icon: z.enum([
-    "cpu", "memory", "search", "bolt", "clock", "layers", "database",
-    "shield", "rocket", "flame", "chart", "check", "loop", "code",
-    "user", "spark", "globe", "lock", "brain", "gauge",
-  ]).optional(),
+  icon: z.enum(VALID_ICON_NAMES).optional(),
   iconColor: z.string().optional(),
+  iconPlacement: z.enum(["left", "top", "center"]).optional(),
+  iconScale: z.number().min(0.4).max(2.5).optional(),
   points: z.array(z.tuple([z.number(), z.number()])).optional(),
   curved: z.boolean().optional(),
   edgeLabel: z.string().optional(),
   animated: z.boolean().optional(),
+  pulseCount: z.number().int().min(1).max(5).optional(),
+  pulseStyle: z.enum(VALID_PULSE_STYLES).optional(),
+  pulseSpeedMs: z.number().min(900).max(12000).optional(),
   head: z.enum(["arrow", "dot", "none"]).optional(),
   highlighter: z.boolean().optional(),
+  d: z.string().optional(),
+  paths: z.array(z.object({
+    d: z.string(),
+    stroke: z.string().optional(),
+    fill: z.string().optional(),
+    fillStyle: z.enum(VALID_FILL_STYLES).optional(),
+    gradientTo: z.string().optional(),
+    strokeWidth: z.number().optional(),
+    dashed: z.boolean().optional(),
+    opacity: z.number().optional(),
+    glow: z.boolean().optional(),
+    glowColor: z.string().optional(),
+    closed: z.boolean().optional(),
+    animated: z.boolean().optional(),
+    pulseCount: z.number().int().min(1).max(5).optional(),
+    pulseStyle: z.enum(VALID_PULSE_STYLES).optional(),
+  })).optional(),
+  viewBox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  closed: z.boolean().optional(),
+  backdropKind: z.enum(VALID_BACKDROP_KINDS).optional(),
+  secondaryColor: z.string().optional(),
+  intensity: z.number().min(0.08).max(1.5).optional(),
+  gridSize: z.number().min(20).max(120).optional(),
+  rings: z.number().int().min(2).max(7).optional(),
+  fadeEdge: z.boolean().optional(),
+  speed: z.number().min(0.1).max(3).optional(),
   ratio: z.number().optional(),
   trackFill: z.string().optional(),
   graphType: z.enum(["line", "area", "bars", "donut"]).optional(),
@@ -200,15 +247,16 @@ server.registerTool(
 server.registerTool(
   "create_board",
   {
-    description: "Create a new Drawlel chalk presentation folder under videos/<slug>/.",
+    description: "Create a new Drawlel chalk presentation folder under videos/<slug>/. Defaults to futuristic cyber-chalk visualStyle.",
     inputSchema: {
       slug: z.string().describe("Lowercase hyphenated folder name"),
       title: z.string(),
       subtitle: z.string().optional(),
+      visualStyle: z.enum(VALID_VISUAL_STYLES).optional(),
       dustMotes: z.boolean().optional(),
     },
   },
-  async ({ slug, title, subtitle, dustMotes }) => {
+  async ({ slug, title, subtitle, visualStyle, dustMotes }) => {
     const dir = assertSlug(slug);
     await fs.mkdir(dir, { recursive: true });
     const now = new Date().toISOString();
@@ -229,6 +277,7 @@ server.registerTool(
       format: "drawlel-board",
       version: 1,
       background: BG,
+      visualStyle: visualStyle ?? "cyber-chalk",
       grainOpacity: 1,
       dustMotes: dustMotes ?? true,
       elements: [],
@@ -241,6 +290,7 @@ server.registerTool(
     return textResult({
       ok: true,
       slug,
+      visualStyle: board.visualStyle,
       stageUrl: `${DRAWLEL_URL}/present/${slug}`,
       notesUrl: `${DRAWLEL_URL}/presenter/${slug}`,
     });
@@ -268,6 +318,7 @@ server.registerTool(
       title: z.string(),
       subtitle: z.string().optional(),
       accent: z.enum(["chalk", "green", "cyan", "blue", "emerald", "amber", "coral", "rose", "violet"]).optional(),
+      backdrop: z.enum(VALID_BACKDROP_KINDS).optional(),
       durationSec: z.number().optional(),
       hookLine: z.string(),
       talkingPoints: z.array(z.string()),
@@ -275,7 +326,7 @@ server.registerTool(
       visualCue: z.string().optional(),
     },
   },
-  async ({ slug, title, subtitle, accent, durationSec, hookLine, talkingPoints, mustHitNumbers, visualCue }) => {
+  async ({ slug, title, subtitle, accent, backdrop, durationSec, hookLine, talkingPoints, mustHitNumbers, visualCue }) => {
     const { dir, manifest, board } = await loadBoardPair(slug);
     const idx = manifest.scenes.length;
     const frameId = `frame-${String(idx + 1).padStart(2, "0")}`;
@@ -359,6 +410,24 @@ server.registerTool(
         textColor: "#98a8a0",
         glow: false,
         order: 3,
+      });
+    }
+
+    if (backdrop) {
+      board.elements.push({
+        id: `${frameId}-bg`,
+        type: "backdrop",
+        frameId,
+        x: x0 + 48,
+        y: y0 + 180,
+        width: FRAME_W - 96,
+        height: FRAME_H - 220,
+        backdropKind: backdrop,
+        stroke: themeColor,
+        secondaryColor: PALETTE.blue.stroke,
+        intensity: 0.72,
+        animated: true,
+        order: 0,
       });
     }
 
@@ -453,6 +522,7 @@ server.registerTool(
     const cardY = y0 + 360;
 
     let order = 10;
+    const isModern = board.visualStyle && board.visualStyle !== "chalk";
     nodes.forEach((node, i) => {
       const cx = x0 + marginX + i * (cardW + arrowGap);
       const pal = PALETTE[node.accent ?? (i === 0 ? "cyan" : i === n - 1 ? "emerald" : "amber")];
@@ -466,6 +536,15 @@ server.registerTool(
         height: cardH,
         stroke: pal.stroke,
         fill: pal.fill,
+        fillStyle: isModern ? "glass" : "hachure",
+        ...(isModern
+          ? {
+              cornerStyle: "chamfer",
+              depth: 16,
+              accentBar: "top",
+              glow: true,
+            }
+          : {}),
         strokeWidth: 3.2,
         radius: 22,
         label: node.title,
@@ -512,6 +591,7 @@ server.registerTool(
           stroke: pal.stroke,
           strokeWidth: 4.5,
           animated: true,
+          ...(isModern ? { pulseCount: 2, pulseStyle: "beam", glow: true } : {}),
           head: "arrow",
           order: order++,
         });
@@ -634,6 +714,230 @@ server.registerTool(
   async ({ slug, sceneIndex }) => {
     await notifyBrowser(slug, { type: "scene_changed", sceneIndex });
     return textResult({ ok: true, slug, sceneIndex });
+  }
+);
+
+server.registerTool(
+  "set_board_style",
+  {
+    description: "Switch a board's visualStyle (chalk, cyber-chalk, blueprint, neon-hud), background, grainOpacity, or dustMotes live.",
+    inputSchema: {
+      slug: z.string(),
+      visualStyle: z.enum(VALID_VISUAL_STYLES).optional(),
+      background: z.string().optional(),
+      grainOpacity: z.number().min(0).max(1).optional(),
+      dustMotes: z.boolean().optional(),
+    },
+  },
+  async ({ slug, visualStyle, background, grainOpacity, dustMotes }) => {
+    const { dir, board } = await loadBoardPair(slug);
+    if (visualStyle !== undefined) board.visualStyle = visualStyle;
+    if (background !== undefined) board.background = background;
+    if (grainOpacity !== undefined) board.grainOpacity = grainOpacity;
+    if (dustMotes !== undefined) board.dustMotes = dustMotes;
+    await atomicWriteJson(path.join(dir, "board.drawlel.json"), board);
+    await notifyBrowser(slug, { type: "board_updated", replay: false });
+    return textResult({
+      ok: true,
+      slug,
+      visualStyle: board.visualStyle ?? "chalk",
+      background: board.background,
+      dustMotes: board.dustMotes,
+    });
+  }
+);
+
+server.registerTool(
+  "draw_backdrop",
+  {
+    description: "Place an atmospheric/HUD backdrop layer (radial-glow, dot-grid, blueprint-grid, iso-grid, orbit-rings, radar, horizon, vignette, waveform, circuit-mesh) behind a scene frame.",
+    inputSchema: {
+      slug: z.string(),
+      frameId: z.string(),
+      backdropKind: z.enum(VALID_BACKDROP_KINDS),
+      x: z.number().default(96),
+      y: z.number().default(205),
+      width: z.number().default(1728),
+      height: z.number().default(785),
+      stroke: z.string().optional(),
+      secondaryColor: z.string().optional(),
+      intensity: z.number().min(0.08).max(1.5).optional(),
+      gridSize: z.number().min(20).max(120).optional(),
+      rings: z.number().int().min(2).max(7).optional(),
+      fadeEdge: z.boolean().optional(),
+      animated: z.boolean().optional(),
+      pulseGlow: z.boolean().optional(),
+      speed: z.number().min(0.1).max(3).optional(),
+    },
+  },
+  async ({ slug, frameId, backdropKind, x, y, width, height, stroke, secondaryColor, intensity, gridSize, rings, fadeEdge, animated, pulseGlow, speed }) => {
+    const { dir, board } = await loadBoardPair(slug);
+    const frameEl = board.elements.find((e) => e.id === frameId && e.type === "frame" && !e.isDeleted);
+    if (!frameEl) throw new Error(`Frame "${frameId}" not found in "${slug}".`);
+    const id = randId("bg");
+    board.elements.push({
+      id,
+      type: "backdrop",
+      frameId,
+      x: frameEl.x + x,
+      y: frameEl.y + y,
+      width,
+      height,
+      backdropKind,
+      stroke: stroke ?? PALETTE.green.stroke,
+      secondaryColor: secondaryColor ?? PALETTE.blue.stroke,
+      intensity: intensity ?? 0.78,
+      gridSize,
+      rings,
+      fadeEdge: fadeEdge ?? true,
+      animated: animated ?? true,
+      pulseGlow,
+      speed,
+      order: 0,
+    });
+    await atomicWriteJson(path.join(dir, "board.drawlel.json"), board);
+    await notifyBrowser(slug, { type: "board_updated", replay: false });
+    return textResult({ ok: true, id, frameId, backdropKind });
+  }
+);
+
+server.registerTool(
+  "draw_path_art",
+  {
+    description: "Draw custom single- or multi-layer SVG vector artwork (`d` or `paths[]`) onto a scene frame with normalized viewBox scaling, fills (hachure/gradient/glass/solid), neon glow, and animated signal pulses.",
+    inputSchema: {
+      slug: z.string(),
+      frameId: z.string(),
+      id: z.string().optional(),
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number(),
+      viewBox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+      d: z.string().optional(),
+      paths: z.array(z.object({
+        d: z.string(),
+        stroke: z.string().optional(),
+        fill: z.string().optional(),
+        fillStyle: z.enum(VALID_FILL_STYLES).optional(),
+        gradientTo: z.string().optional(),
+        strokeWidth: z.number().optional(),
+        dashed: z.boolean().optional(),
+        opacity: z.number().optional(),
+        glow: z.boolean().optional(),
+        glowColor: z.string().optional(),
+        closed: z.boolean().optional(),
+        animated: z.boolean().optional(),
+        pulseCount: z.number().int().min(1).max(5).optional(),
+        pulseStyle: z.enum(VALID_PULSE_STYLES).optional(),
+      })).optional(),
+      stroke: z.string().optional(),
+      fill: z.string().optional(),
+      fillStyle: z.enum(VALID_FILL_STYLES).optional(),
+      gradientTo: z.string().optional(),
+      strokeWidth: z.number().optional(),
+      glow: z.boolean().optional(),
+      pulseGlow: z.boolean().optional(),
+      sketchiness: z.number().min(0).max(1.5).optional(),
+      animated: z.boolean().optional(),
+      pulseCount: z.number().int().min(1).max(5).optional(),
+      pulseStyle: z.enum(VALID_PULSE_STYLES).optional(),
+      label: z.string().optional(),
+      fontSize: z.number().optional(),
+      replay: z.boolean().optional(),
+    },
+  },
+  async ({ slug, frameId, id, x, y, width, height, viewBox, d, paths, stroke, fill, fillStyle, gradientTo, strokeWidth, glow, pulseGlow, sketchiness, animated, pulseCount, pulseStyle, label, fontSize, replay }) => {
+    const checkList = paths && paths.length > 0 ? paths.map((p) => p.d) : d ? [d] : [];
+    if (checkList.length === 0) throw new Error("Provide either `d` or non-empty `paths`.");
+    for (const dStr of checkList) {
+      const res = validateSvgPath(dStr);
+      if (!res.valid) throw new Error(`Invalid SVG path: ${res.errors.join("; ")}`);
+    }
+    const { dir, board } = await loadBoardPair(slug);
+    const frameEl = board.elements.find((e) => e.id === frameId && e.type === "frame" && !e.isDeleted);
+    if (!frameEl) throw new Error(`Frame "${frameId}" not found in "${slug}".`);
+    const baseOrder = board.elements.filter((e) => e.frameId === frameId && !e.isDeleted).length;
+    const elId = id || randId("art");
+    board.elements.push({
+      id: elId,
+      type: "path",
+      frameId,
+      x: frameEl.x + x,
+      y: frameEl.y + y,
+      width,
+      height,
+      viewBox,
+      d,
+      paths,
+      stroke: stroke ?? PALETTE.green.stroke,
+      fill,
+      fillStyle,
+      gradientTo,
+      strokeWidth: strokeWidth ?? 3.2,
+      glow: glow ?? true,
+      pulseGlow,
+      sketchiness,
+      animated,
+      pulseCount,
+      pulseStyle,
+      label,
+      fontSize,
+      order: baseOrder + 1,
+    });
+    await atomicWriteJson(path.join(dir, "board.drawlel.json"), board);
+    await notifyBrowser(slug, { type: "board_updated", replay: replay ?? true });
+    return textResult({ ok: true, id: elId, frameId, layers: checkList.length });
+  }
+);
+
+server.registerTool(
+  "list_schematics",
+  {
+    description: "List all 18 built-in futuristic multi-layer procedural schematics with recommended use cases and optional parameters.",
+    inputSchema: {},
+  },
+  async () => textResult({ count: SCHEMATIC_CATALOG.length, schematics: SCHEMATIC_CATALOG })
+);
+
+server.registerTool(
+  "draw_schematic",
+  {
+    description: "Instantiate one of the 18 detailed multi-layer futuristic schematics (hub-orbit, isometric-stack, neural-network, terminal-window, browser-frame, radar-scan, gpu-memory-wall, pipeline-foundry, waveform-scope, vault-shield, funnel-filter, pyramid-tiers, timeline-track, vs-arena, database-cluster, rocket-trajectory, git-branch-tree, magnifying-lens) as editable Drawlel elements inside a frame.",
+    inputSchema: {
+      slug: z.string(),
+      frameId: z.string(),
+      kind: z.string().describe("Schematic ID from list_schematics"),
+      options: z.record(z.string(), z.unknown()).optional(),
+      applySuggestedStyle: z.boolean().optional(),
+      replay: z.boolean().optional(),
+    },
+  },
+  async ({ slug, frameId, kind, options, applySuggestedStyle, replay }) => {
+    const { dir, board } = await loadBoardPair(slug);
+    const frameEl = board.elements.find((e) => e.id === frameId && e.type === "frame" && !e.isDeleted);
+    if (!frameEl) throw new Error(`Frame "${frameId}" not found in "${slug}".`);
+    const built = buildSchematic(kind, { ...(options ?? {}), prefix: `${frameId}-${kind}` });
+    const placed = built.elements.map((el) => ({
+      ...el,
+      frameId,
+      x: el.x + frameEl.x,
+      y: el.y + frameEl.y,
+    }));
+    board.elements.push(...placed);
+    if (applySuggestedStyle && !board.visualStyle) {
+      board.visualStyle = built.suggestedVisualStyle;
+    }
+    await atomicWriteJson(path.join(dir, "board.drawlel.json"), board);
+    await notifyBrowser(slug, { type: "board_updated", replay: replay ?? true });
+    return textResult({
+      ok: true,
+      frameId,
+      kind,
+      addedCount: placed.length,
+      suggestedVisualStyle: built.suggestedVisualStyle,
+      notes: built.notes,
+    });
   }
 );
 

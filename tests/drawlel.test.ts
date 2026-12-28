@@ -10,6 +10,7 @@ import {
   screenToWorld,
 } from "../src/lib/camera.ts";
 import {
+  computePulseGlowFactor,
   clampInkFadeConfig,
   computeEphemeralAlpha,
   DEFAULT_ARROW_PULSE_PERIOD_MS,
@@ -18,9 +19,23 @@ import {
   DEFAULT_LOOP_HOLD_MS,
   formatSecondsCompact,
   isEphemeralExpired,
+  resolveVisualStyle,
   shouldAnimateArrow,
   shouldLoopElement,
 } from "../src/lib/effects.ts";
+import type { DrawlelBoardFile, DrawlelElement } from "../src/lib/types.ts";
+import {
+  analyzeBoardRichness,
+  analyzeSceneRichness,
+  VALID_ICON_NAMES,
+} from "../src/lib/richness.mjs";
+import {
+  getSvgPathBounds,
+  mapPointsToRect,
+  parseSvgPath,
+  validateSvgPath,
+} from "../src/lib/svgPath.mjs";
+import { buildSchematic, SCHEMATIC_CATALOG } from "../mcp/schematics.mjs";
 import {
   isValidSlug,
   slugifyTitle,
@@ -290,4 +305,192 @@ test("clampInkFadeConfig bounds values and shouldLoopElement honors global toggl
   assert.ok(DEFAULT_LOOP_DURATION_MS >= 2000);
   assert.ok(DEFAULT_LOOP_HOLD_MS >= 3000);
   assert.ok(DEFAULT_ARROW_PULSE_PERIOD_MS >= 3000);
+
+  // Path pulses honor arrowEffectsEnabled independently too
+  assert.equal(shouldAnimateArrow({ type: "path", animated: true }, true), true);
+  assert.equal(shouldAnimateArrow({ type: "path", animated: true }, false), false);
+  assert.equal(shouldAnimateArrow({ type: "path", animated: false }, true), false);
+
+  // Visual style defaults & breathing glow bounds
+  assert.equal(resolveVisualStyle(undefined).id, "chalk");
+  assert.equal(resolveVisualStyle("unknown").id, "chalk");
+  assert.equal(resolveVisualStyle("neon-hud").defaults.defaultGlow, true);
+  assert.ok(resolveVisualStyle("neon-hud").defaults.sketchiness < resolveVisualStyle("chalk").defaults.sketchiness);
+
+  assert.equal(computePulseGlowFactor(1000, 7, false), 1);
+  for (let t = 0; t <= 5000; t += 250) {
+    const f = computePulseGlowFactor(t, 13, true);
+    assert.ok(f >= 0.54 && f <= 1.01, `pulse factor out of bounds: ${f}`);
+  }
+});
+
+test("svgPath parses M/L/H/V/C/S/Q/T/A/Z, maps viewBox, and rejects malformed data safely", () => {
+  const valid = parseSvgPath("M 10 10 L 90 10 H 100 V 50 C 100 80, 60 80, 50 50 S 10 20, 10 60 Q 30 90, 50 80 T 90 80 A 20 20 0 0 1 110 100 Z");
+  assert.equal(valid.errors.length, 0);
+  assert.ok(valid.subpaths.length === 1);
+  assert.equal(valid.subpaths[0].closed, true);
+  for (const [px, py] of valid.subpaths[0].points) {
+    assert.ok(Number.isFinite(px) && Number.isFinite(py));
+  }
+
+  const bounds = getSvgPathBounds("M 10 20 L 60 20 L 60 70 L 10 70 Z");
+  assert.ok(bounds !== null);
+  assert.equal(bounds.minX, 10);
+  assert.equal(bounds.minY, 20);
+  assert.equal(bounds.width, 50);
+  assert.equal(bounds.height, 50);
+
+  const mapped = mapPointsToRect(
+    [[0, 0], [50, 50], [100, 100]],
+    [0, 0, 100, 100],
+    { x: 200, y: 300, width: 400, height: 200 }
+  );
+  assert.deepEqual(mapped, [[200, 300], [400, 400], [600, 500]]);
+
+  for (const bad of ["", "   ", "X 10 20", "10 20 30", "M 10", "M 0 0 <script>"]) {
+    const res = validateSvgPath(bad);
+    assert.equal(res.valid, false, `expected invalid for: ${bad}`);
+  }
+});
+
+test("all 44 icons exist uniquely and preserve the original 20 names", () => {
+  const original20 = [
+    "cpu", "memory", "search", "bolt", "clock", "layers", "database", "shield",
+    "rocket", "flame", "chart", "check", "loop", "code", "user", "spark",
+    "globe", "lock", "brain", "gauge",
+  ];
+  assert.equal(VALID_ICON_NAMES.length, 44);
+  assert.equal(new Set(VALID_ICON_NAMES).size, 44);
+  for (const name of original20) {
+    assert.ok(VALID_ICON_NAMES.includes(name), `missing legacy icon ${name}`);
+  }
+});
+
+test("all 18 procedural schematics generate valid, minimal, rich, bounded elements", () => {
+  assert.equal(SCHEMATIC_CATALOG.length, 18);
+  const seenKinds = new Set();
+  for (const item of SCHEMATIC_CATALOG) {
+    assert.ok(!seenKinds.has(item.id), `duplicate schematic ${item.id}`);
+    seenKinds.add(item.id);
+
+    const built = buildSchematic(item.id, { prefix: `t-${item.id}` });
+    const builtEls = built.elements as DrawlelElement[];
+    assert.ok(builtEls.length >= 4, `${item.id} emitted too few elements`);
+    const ids = new Set<string>();
+    for (const el of builtEls) {
+      assert.ok(!ids.has(el.id), `${item.id} duplicate id ${el.id}`);
+      ids.add(el.id);
+      assert.ok(Number.isFinite(el.x) && Number.isFinite(el.y), `${item.id} NaN coords in ${el.id}`);
+      assert.ok(Number.isFinite(el.width) && Number.isFinite(el.height), `${item.id} NaN size in ${el.id}`);
+      if (el.type === "path") {
+        const list = el.paths?.length ? el.paths.map((p) => p.d) : [el.d ?? ""];
+        for (const dStr of list) {
+          assert.equal(validateSvgPath(dStr).valid, true, `${item.id} invalid path in ${el.id}`);
+        }
+      }
+      // Keep foreground elements cleanly inside 1920x1080
+      if (el.type !== "arrow" && el.type !== "line") {
+        assert.ok(el.x >= 0 && el.x + el.width <= 1924, `${item.id} ${el.id} X overflow: ${el.x}..${el.x + el.width}`);
+        assert.ok(el.y >= 0 && el.y + el.height <= 1084, `${item.id} ${el.id} Y overflow: ${el.y}..${el.y + el.height}`);
+      }
+    }
+
+    const manifest = {
+      version: 1 as const,
+      slug: "schem-check",
+      title: item.name,
+      aspectRatio: "16:9" as const,
+      scenes: [
+        {
+          id: "s1",
+          frameId: "f1",
+          title: item.name,
+          hookLine: "Spoken hook.",
+          talkingPoints: ["Point one"],
+          mustHitNumbers: [],
+        },
+      ],
+    };
+    const board: DrawlelBoardFile = {
+      format: "drawlel-board",
+      version: 1,
+      background: "#050806",
+      visualStyle: built.suggestedVisualStyle as DrawlelBoardFile["visualStyle"],
+      elements: [
+        { id: "f1", type: "frame", frameId: null, x: 0, y: 0, width: 1920, height: 1080 },
+        ...builtEls.map((el) => ({ ...el, frameId: "f1" })),
+      ],
+    };
+    const res = validateVideoData(manifest, board, { minimal: true, rich: true });
+    assert.equal(
+      res.valid,
+      true,
+      `${item.id} failed minimal+rich validation: ${res.errors.map((e) => e.message).join(" | ")}`
+    );
+    const rich = analyzeSceneRichness(board.elements);
+    assert.ok(rich.score >= 70, `${item.id} richness too low: ${rich.score}`);
+  }
+});
+
+test("validation enforces --rich anti-box rules, catches invalid paths/styles, and validates futuristic-visual-showcase", async () => {
+  const manifest = {
+    version: 1,
+    slug: "slop-check",
+    title: "Slop Check",
+    aspectRatio: "16:9",
+    scenes: [
+      { id: "s1", frameId: "f1", title: "Boxes", hookLine: "Hook", talkingPoints: ["a"], mustHitNumbers: [] },
+      { id: "s2", frameId: "f2", title: "Plain", hookLine: "Hook", talkingPoints: ["b"], mustHitNumbers: [] },
+      { id: "s3", frameId: "f3", title: "Same", hookLine: "Hook", talkingPoints: ["c"], mustHitNumbers: [] },
+    ],
+  };
+  const plainBoxes = (frameId: string, y: number) =>
+    [0, 1, 2, 3].map((i) => ({
+      id: `${frameId}-r${i}`,
+      type: "rect",
+      frameId,
+      x: 100 + i * 420,
+      y: y + 320,
+      width: 360,
+      height: 240,
+      label: `NODE ${i}`,
+    }));
+  const badBoard = {
+    format: "drawlel-board",
+    version: 1,
+    background: "#050806",
+    visualStyle: "invalid-style",
+    elements: [
+      { id: "f1", type: "frame", frameId: null, x: 0, y: 0, width: 1920, height: 1080 },
+      { id: "f2", type: "frame", frameId: null, x: 0, y: 1760, width: 1920, height: 1080 },
+      { id: "f3", type: "frame", frameId: null, x: 0, y: 3520, width: 1920, height: 1080 },
+      ...plainBoxes("f1", 0),
+      ...plainBoxes("f2", 1760),
+      ...plainBoxes("f3", 3520),
+      { id: "f1-badpath", type: "path", frameId: "f1", x: 100, y: 100, width: 100, height: 100, d: "Z ???" },
+      { id: "f1-badbg", type: "backdrop", frameId: "f1", x: 0, y: 0, width: 100, height: 100, backdropKind: "disco" },
+    ],
+  };
+
+  const res = validateVideoData(manifest, badBoard, { rich: true });
+  assert.equal(res.valid, false);
+  assert.ok(res.errors.some((e) => e.code === "VISUAL_STYLE_INVALID"));
+  assert.ok(res.errors.some((e) => e.code === "PATH_INVALID"));
+  assert.ok(res.errors.some((e) => e.code === "BACKDROP_INVALID"));
+  assert.ok(res.errors.some((e) => e.code === "RICH_BOX_SLOP"));
+  assert.ok(res.warnings.some((w) => w.code === "RICH_REPEATED_LAYOUT"));
+
+  const showcase = await loadVideo("futuristic-visual-showcase");
+  const strict = validateVideoData(showcase.manifest, showcase.board, {
+    minimal: true,
+    rich: true,
+  });
+  assert.equal(
+    strict.valid,
+    true,
+    `showcase errors: ${strict.errors.map((e) => e.message).join(" | ")}`
+  );
+  assert.equal(strict.warnings.length, 0);
+  const report = analyzeBoardRichness(showcase.manifest, showcase.board);
+  assert.ok(report.averageScore >= 85, `expected richness >= 85, got ${report.averageScore}`);
 });

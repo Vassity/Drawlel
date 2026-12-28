@@ -1,4 +1,65 @@
-import type { DrawlelElement } from "./types.ts";
+import type { BoardVisualStyle, DrawlelElement } from "./types.ts";
+
+export interface VisualStyleDefaults {
+  sketchiness: number;
+  defaultGlow: boolean;
+  glowScale: number;
+  gridHint: boolean;
+}
+
+export const VISUAL_STYLE_DEFAULTS: Record<BoardVisualStyle, VisualStyleDefaults> = {
+  chalk: {
+    sketchiness: 1.0,
+    defaultGlow: false,
+    glowScale: 0.6,
+    gridHint: false,
+  },
+  "cyber-chalk": {
+    sketchiness: 0.45,
+    defaultGlow: true,
+    glowScale: 1.0,
+    gridHint: false,
+  },
+  blueprint: {
+    sketchiness: 0.14,
+    defaultGlow: false,
+    glowScale: 0.5,
+    gridHint: true,
+  },
+  "neon-hud": {
+    sketchiness: 0.06,
+    defaultGlow: true,
+    glowScale: 1.25,
+    gridHint: true,
+  },
+};
+
+export function resolveVisualStyle(style?: BoardVisualStyle | string | null): {
+  id: BoardVisualStyle;
+  defaults: VisualStyleDefaults;
+} {
+  if (
+    style === "cyber-chalk" ||
+    style === "blueprint" ||
+    style === "neon-hud" ||
+    style === "chalk"
+  ) {
+    return { id: style, defaults: VISUAL_STYLE_DEFAULTS[style] };
+  }
+  return { id: "chalk", defaults: VISUAL_STYLE_DEFAULTS.chalk };
+}
+
+/** Smooth breathing multiplier in [0.55..1.0] for focal hero neon halos. */
+export function computePulseGlowFactor(
+  nowMs: number,
+  seed: number,
+  pulseGlow?: boolean
+): number {
+  if (!pulseGlow) return 1;
+  const phase = (seed % 97) * 0.065;
+  const wave = 0.5 + 0.5 * Math.sin((nowMs / 1600) + phase);
+  return 0.55 + 0.45 * wave;
+}
 
 export interface InkFadeConfig {
   enabled: boolean;
@@ -103,12 +164,15 @@ export function shouldLoopElement(
   return loopsEnabled && Boolean(el.loopAnimation);
 }
 
-/** Whether an arrow should render its traveling signal pulse (independent of chart loops). */
+/** Whether an arrow/path should render its traveling signal pulse (independent of chart loops). */
 export function shouldAnimateArrow(
   el: Pick<DrawlelElement, "type" | "animated">,
   arrowEffectsEnabled: boolean
 ): boolean {
-  return arrowEffectsEnabled && el.type === "arrow" && el.animated !== false;
+  if (!arrowEffectsEnabled) return false;
+  if (el.type === "arrow") return el.animated !== false;
+  if (el.type === "path") return Boolean(el.animated);
+  return false;
 }
 
 export function formatSecondsCompact(ms: number): string {

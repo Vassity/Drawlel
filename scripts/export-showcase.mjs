@@ -55,6 +55,42 @@ const SHOTS = [
     theme: "paper",
     file: "showcase-llm-levers-paper.png",
   },
+  {
+    slug: "futuristic-visual-showcase",
+    scene: 1,
+    theme: "obsidian",
+    file: "showcase-future-orbit-obsidian.png",
+  },
+  {
+    slug: "futuristic-visual-showcase",
+    scene: 2,
+    theme: "slate",
+    file: "showcase-future-iso-slate.png",
+  },
+  {
+    slug: "futuristic-visual-showcase",
+    scene: 3,
+    theme: "graphite",
+    file: "showcase-future-gpu-graphite.png",
+  },
+  {
+    slug: "futuristic-visual-showcase",
+    scene: 5,
+    theme: "obsidian",
+    file: "showcase-future-radar-obsidian.png",
+  },
+  {
+    slug: "futuristic-visual-showcase",
+    scene: 7,
+    theme: "slate",
+    file: "showcase-future-rocket-slate.png",
+  },
+  {
+    slug: "futuristic-visual-showcase",
+    scene: 8,
+    theme: "paper",
+    file: "showcase-future-vault-paper.png",
+  },
 ];
 
 async function waitForServer(timeoutMs = 20000) {

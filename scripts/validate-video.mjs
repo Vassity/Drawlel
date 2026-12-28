@@ -1,6 +1,16 @@
 #!/usr/bin/env node
 import fs from "node:fs/promises";
 import path from "node:path";
+import {
+  analyzeBoardRichness,
+  analyzeSceneRichness,
+  VALID_BACKDROP_KINDS,
+  VALID_CORNER_STYLES,
+  VALID_FILL_STYLES,
+  VALID_PULSE_STYLES,
+  VALID_VISUAL_STYLES,
+} from "../src/lib/richness.mjs";
+import { getSvgPathBounds, validateSvgPath } from "../src/lib/svgPath.mjs";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const TARGET_RATIO = 16 / 9;
@@ -32,10 +42,44 @@ function rectsOverlap(a, b) {
   );
 }
 
-function validate(manifest, board, { minimal = false } = {}) {
+function elementWorldBounds(el) {
+  if ((el.type === "stroke" || el.type === "arrow" || el.type === "line") && Array.isArray(el.points) && el.points.length > 0) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [px, py] of el.points) {
+      minX = Math.min(minX, el.x + px);
+      minY = Math.min(minY, el.y + py);
+      maxX = Math.max(maxX, el.x + px);
+      maxY = Math.max(maxY, el.y + py);
+    }
+    return { x1: minX, y1: minY, x2: maxX, y2: maxY };
+  }
+  if (el.type === "path" && (!el.width || !el.height)) {
+    const rawD = el.d || (Array.isArray(el.paths) ? el.paths[0]?.d : undefined);
+    const b = rawD ? getSvgPathBounds(rawD) : null;
+    if (b) {
+      const ox = el.viewBox ? 0 : b.minX;
+      const oy = el.viewBox ? 0 : b.minY;
+      return {
+        x1: el.x + ox,
+        y1: el.y + oy,
+        x2: el.x + ox + (el.width || b.width),
+        y2: el.y + oy + (el.height || b.height),
+      };
+    }
+  }
+  return {
+    x1: el.x,
+    y1: el.y,
+    x2: el.x + (el.width || 0),
+    y2: el.y + (el.height || 0),
+  };
+}
+
+function validate(manifest, board, { minimal = false, rich = false } = {}) {
   const errors = [];
   const warnings = [];
   let maxFrameWordsCount = 0;
+  let prevFingerprint = null;
 
   if (!manifest || typeof manifest !== "object") {
     return { errors: ["scenes.json must be a JSON object."], warnings };
@@ -55,6 +99,9 @@ function validate(manifest, board, { minimal = false } = {}) {
   if (!Array.isArray(manifest.scenes) || manifest.scenes.length === 0) {
     errors.push("manifest.scenes must be a non-empty array.");
     return { errors, warnings };
+  }
+  if (board.visualStyle !== undefined && !VALID_VISUAL_STYLES.includes(board.visualStyle)) {
+    errors.push(`Invalid board.visualStyle "${board.visualStyle}".`);
   }
 
   const frames = new Map();
@@ -106,17 +153,16 @@ function validate(manifest, board, { minimal = false } = {}) {
     }
 
     if (rect) {
-      const outside = board.elements.filter(
-        (el) =>
-          el &&
-          !el.isDeleted &&
-          el.frameId === s.frameId &&
-          el.type !== "frame" &&
-          (el.x < rect.x - 4 ||
-            el.y < rect.y - 4 ||
-            el.x + (el.width || 0) > rect.x + rect.width + 4 ||
-            el.y + (el.height || 0) > rect.y + rect.height + 4)
-      );
+      const outside = board.elements.filter((el) => {
+        if (!el || el.isDeleted || el.frameId !== s.frameId || el.type === "frame") return false;
+        const b = elementWorldBounds(el);
+        return (
+          b.x1 < rect.x - 4 ||
+          b.y1 < rect.y - 4 ||
+          b.x2 > rect.x + rect.width + 4 ||
+          b.y2 > rect.y + rect.height + 4
+        );
+      });
       if (outside.length > 0) {
         warnings.push(
           `Frame "${s.frameId}" has ${outside.length} element(s) extending past frame edges.`
@@ -175,16 +221,66 @@ function validate(manifest, board, { minimal = false } = {}) {
         );
       }
       if (frameWords > maxFrameWordsCount) maxFrameWordsCount = frameWords;
+
+      for (const el of frameEls) {
+        if (el.fillStyle && !VALID_FILL_STYLES.includes(el.fillStyle)) {
+          errors.push(`Scene "${id}" element "${el.id}" has invalid fillStyle "${el.fillStyle}".`);
+        }
+        if (el.cornerStyle && !VALID_CORNER_STYLES.includes(el.cornerStyle)) {
+          errors.push(`Scene "${id}" element "${el.id}" has invalid cornerStyle "${el.cornerStyle}".`);
+        }
+        if (el.pulseStyle && !VALID_PULSE_STYLES.includes(el.pulseStyle)) {
+          errors.push(`Scene "${id}" element "${el.id}" has invalid pulseStyle "${el.pulseStyle}".`);
+        }
+        if (el.type === "backdrop" && el.backdropKind && !VALID_BACKDROP_KINDS.includes(el.backdropKind)) {
+          errors.push(`Scene "${id}" element "${el.id}" has invalid backdropKind "${el.backdropKind}".`);
+        }
+        if (el.type === "path") {
+          const list = Array.isArray(el.paths) && el.paths.length > 0 ? el.paths.map((p) => p?.d) : [el.d];
+          if (list.length === 0 || list.every((d) => !d)) {
+            errors.push(`Scene "${id}" path element "${el.id}" missing SVG path data.`);
+          } else {
+            for (const dStr of list) {
+              const res = validateSvgPath(dStr);
+              if (!res.valid) {
+                errors.push(`Scene "${id}" path element "${el.id}" invalid SVG path: ${res.errors[0] || "unknown"}.`);
+              }
+            }
+          }
+        }
+      }
+
+      if (rich) {
+        const rep = analyzeSceneRichness(frameEls);
+        if (rep.elementCount >= 4 && rep.plainRectRatio > 0.55) {
+          errors.push(
+            `Scene "${id}" is ${Math.round(rep.plainRectRatio * 100)}% plain rectangles (max 55% in --rich mode). Add backdrops, SVG path art, depth/chamfer/brackets, schematics, or graphs.`
+          );
+        }
+        if (!rep.hasAtmosphere && !rep.hasPathOrGraph) {
+          errors.push(
+            `Scene "${id}" lacks depth/effects (add a backdrop, glow, depth slab, gradient/glass fill, path art, or graph).`
+          );
+        }
+        if (prevFingerprint && rep.layoutFingerprint && rep.layoutFingerprint === prevFingerprint) {
+          warnings.push(
+            `Scene "${id}" repeats the exact layout fingerprint of the previous scene. Vary layouts consecutively.`
+          );
+        }
+        prevFingerprint = rep.layoutFingerprint;
+      }
     }
   }
 
-  return { errors, warnings, maxFrameWords: maxFrameWordsCount };
+  const richness = analyzeBoardRichness(manifest, board);
+  return { errors, warnings, maxFrameWords: maxFrameWordsCount, richness };
 }
 
 async function main() {
   const rawArgs = process.argv.slice(2);
   const minimal = rawArgs.includes("--minimal");
-  const args = rawArgs.filter((a) => a !== "--minimal");
+  const rich = rawArgs.includes("--rich");
+  const args = rawArgs.filter((a) => a !== "--minimal" && a !== "--rich");
   const videosRoot = process.env.DRAWLEL_VIDEOS_DIR?.trim()
     ? path.resolve(process.env.DRAWLEL_VIDEOS_DIR.trim())
     : path.join(process.cwd(), "videos");
@@ -218,12 +314,13 @@ async function main() {
       ]);
       const manifest = JSON.parse(manifestRaw);
       const board = JSON.parse(boardRaw);
-      const { errors, warnings, maxFrameWords } = validate(manifest, board, { minimal });
-      const modeTag = minimal ? " [minimal]" : "";
+      const { errors, warnings, maxFrameWords, richness } = validate(manifest, board, { minimal, rich });
+      const tags = [minimal ? "minimal" : null, rich ? "rich" : null].filter(Boolean);
+      const modeTag = tags.length > 0 ? ` [${tags.join("+")}]` : "";
 
       if (errors.length === 0) {
         console.log(
-          `[PASS] ${slug}${modeTag} (${manifest.scenes.length} scenes, ${board.elements.length} elements, max ${maxFrameWords} words/frame, ${warnings.length} warning${warnings.length === 1 ? "" : "s"})`
+          `[PASS] ${slug}${modeTag} (${manifest.scenes.length} scenes, ${board.elements.length} elements, max ${maxFrameWords} words/frame, richness ${richness.averageScore}/100, ${warnings.length} warning${warnings.length === 1 ? "" : "s"})`
         );
       } else {
         hasErrors = true;

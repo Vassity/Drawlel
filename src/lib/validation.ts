@@ -1,3 +1,12 @@
+import {
+  analyzeSceneRichness,
+  VALID_BACKDROP_KINDS,
+  VALID_CORNER_STYLES,
+  VALID_FILL_STYLES,
+  VALID_PULSE_STYLES,
+  VALID_VISUAL_STYLES,
+} from "./richness.mjs";
+import { validateSvgPath } from "./svgPath.mjs";
 import type {
   DrawlelBoardFile,
   FrameRect,
@@ -42,6 +51,8 @@ export function isBoardShape(input: unknown): input is DrawlelBoardFile {
 export interface ValidationOptions {
   /** Strict visual-first YouTube mode: enforces ultra-minimal canvas copy. */
   minimal?: boolean;
+  /** Strict futuristic visual-richness mode: rejects plain-box slop and missing depth/atmosphere. */
+  rich?: boolean;
 }
 
 const DEFAULT_MAX_FRAME_WORDS = 70;
@@ -69,6 +80,7 @@ export function validateVideoData(
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
   const minimal = Boolean(options.minimal);
+  const rich = Boolean(options.rich);
 
   if (!manifestInput || typeof manifestInput !== "object") {
     errors.push({
@@ -91,6 +103,17 @@ export function validateVideoData(
 
   const manifest = manifestInput as Partial<VideoManifest>;
   const board = boardInput as DrawlelBoardFile;
+
+  if (
+    board.visualStyle !== undefined &&
+    !VALID_VISUAL_STYLES.includes(board.visualStyle)
+  ) {
+    errors.push({
+      level: "error",
+      code: "VISUAL_STYLE_INVALID",
+      message: `Invalid board.visualStyle "${board.visualStyle}". Expected one of: ${VALID_VISUAL_STYLES.join(", ")}.`,
+    });
+  }
 
   if (typeof manifest.slug !== "string" || !isValidSlug(manifest.slug)) {
     errors.push({
@@ -133,6 +156,7 @@ export function validateVideoData(
   const seenSceneIds = new Set<string>();
   const seenFrameIds = new Set<string>();
   const placedFrames: Array<{ sceneId: string; rect: FrameRect }> = [];
+  let prevFingerprint: string | null = null;
 
   for (let i = 0; i < manifest.scenes.length; i++) {
     const scene = manifest.scenes[i];
@@ -313,6 +337,112 @@ export function validateVideoData(
           message: `Scene "${label}" displays ${frameWords} words on canvas (max ${maxFrameWords}${minimal ? " in minimal mode" : ""}). Let the presenter talk; strip extra text.`,
           sceneId: label,
         });
+      }
+
+      // Validate advanced visual element schemas (path, backdrop, styling enums)
+      for (const el of frameEls) {
+        if (el.fillStyle && !VALID_FILL_STYLES.includes(el.fillStyle)) {
+          errors.push({
+            level: "error",
+            code: "FILL_STYLE_INVALID",
+            message: `Scene "${label}" element "${el.id}" has invalid fillStyle "${el.fillStyle}".`,
+            sceneId: label,
+          });
+        }
+        if (el.cornerStyle && !VALID_CORNER_STYLES.includes(el.cornerStyle)) {
+          errors.push({
+            level: "error",
+            code: "CORNER_STYLE_INVALID",
+            message: `Scene "${label}" element "${el.id}" has invalid cornerStyle "${el.cornerStyle}".`,
+            sceneId: label,
+          });
+        }
+        if (el.pulseStyle && !VALID_PULSE_STYLES.includes(el.pulseStyle)) {
+          errors.push({
+            level: "error",
+            code: "PULSE_STYLE_INVALID",
+            message: `Scene "${label}" element "${el.id}" has invalid pulseStyle "${el.pulseStyle}".`,
+            sceneId: label,
+          });
+        }
+        if (el.type === "backdrop") {
+          if (el.backdropKind && !VALID_BACKDROP_KINDS.includes(el.backdropKind)) {
+            errors.push({
+              level: "error",
+              code: "BACKDROP_INVALID",
+              message: `Scene "${label}" element "${el.id}" has invalid backdropKind "${el.backdropKind}".`,
+              sceneId: label,
+            });
+          }
+        }
+        if (el.type === "path") {
+          const pathList =
+            Array.isArray(el.paths) && el.paths.length > 0
+              ? el.paths.map((p) => p?.d)
+              : [el.d];
+          if (pathList.length === 0 || pathList.every((p) => !p)) {
+            errors.push({
+              level: "error",
+              code: "PATH_INVALID",
+              message: `Scene "${label}" path element "${el.id}" is missing SVG path data \`d\` or \`paths\`.`,
+              sceneId: label,
+            });
+          } else {
+            for (const dStr of pathList) {
+              if (typeof dStr !== "string") {
+                errors.push({
+                  level: "error",
+                  code: "PATH_INVALID",
+                  message: `Scene "${label}" path element "${el.id}" contains non-string path data.`,
+                  sceneId: label,
+                });
+                continue;
+              }
+              const res = validateSvgPath(dStr);
+              if (!res.valid) {
+                errors.push({
+                  level: "error",
+                  code: "PATH_INVALID",
+                  message: `Scene "${label}" path element "${el.id}" has invalid SVG path: ${res.errors[0] || "unknown error"}.`,
+                  sceneId: label,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (rich) {
+        const rep = analyzeSceneRichness(frameEls);
+        if (rep.elementCount >= 4 && rep.plainRectRatio > 0.55) {
+          errors.push({
+            level: "error",
+            code: "RICH_BOX_SLOP",
+            message: `Scene "${label}" is ${Math.round(rep.plainRectRatio * 100)}% plain unstyled rectangles (max 55% in --rich mode). Use backdrops, SVG path art, depth/chamfer/brackets, schematics, or graphs.`,
+            sceneId: label,
+          });
+        }
+        if (!rep.hasAtmosphere && !rep.hasPathOrGraph) {
+          errors.push({
+            level: "error",
+            code: "RICH_NO_DEPTH",
+            message: `Scene "${label}" lacks visual depth/effects (add a backdrop, glow, 3D depth, gradient/glass fill, path art, or graph).`,
+            sceneId: label,
+          });
+        }
+        if (
+          prevFingerprint &&
+          rep.layoutFingerprint &&
+          rep.layoutFingerprint === prevFingerprint
+        ) {
+          warnings.push({
+            level: "warning",
+            code: "RICH_REPEATED_LAYOUT",
+            message: `Scene "${label}" repeats the exact layout fingerprint of the previous scene. Vary visual metaphors across consecutive frames.`,
+            sceneId: label,
+          });
+        }
+        prevFingerprint = rep.layoutFingerprint;
       }
     }
   }
