@@ -111,11 +111,12 @@ async function resolvePlaywright() {
   try {
     return await import("playwright");
   } catch {
-    const globalPath = path.join(
-      process.env.HOME || "",
-      ".local/share/mise/installs/node/26.13.1/lib/node_modules/playwright/index.mjs"
+    if (process.env.PLAYWRIGHT_PATH) {
+      return await import(process.env.PLAYWRIGHT_PATH);
+    }
+    throw new Error(
+      "Playwright is required to export showcase PNGs. Install it (npm install -D playwright) or set PLAYWRIGHT_PATH to its index.mjs entrypoint."
     );
-    return await import(globalPath);
   }
 }
 

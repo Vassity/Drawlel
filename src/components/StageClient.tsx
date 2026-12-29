@@ -125,6 +125,22 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
 function hitTestElement(el: DrawlelElement, wx: number, wy: number): boolean {
   if (el.isDeleted || el.type === "frame" || el.type === "backdrop") return false;
   const pad = Math.max(10, (el.strokeWidth ?? 3) * 2.5);
@@ -133,10 +149,16 @@ function hitTestElement(el: DrawlelElement, wx: number, wy: number): boolean {
     (el.type === "stroke" || el.type === "line" || el.type === "arrow") &&
     el.points?.length
   ) {
-    for (let i = 0; i < el.points.length; i++) {
-      const px = el.x + el.points[i][0];
-      const py = el.y + el.points[i][1];
-      if (Math.hypot(wx - px, wy - py) <= pad + 10) return true;
+    const tol = pad + 10;
+    if (el.points.length === 1) {
+      return Math.hypot(wx - (el.x + el.points[0][0]), wy - (el.y + el.points[0][1])) <= tol;
+    }
+    for (let i = 0; i < el.points.length - 1; i++) {
+      const [ax, ay] = el.points[i];
+      const [bx, by] = el.points[i + 1];
+      if (pointToSegmentDist(wx, wy, el.x + ax, el.y + ay, el.x + bx, el.y + by) <= tol) {
+        return true;
+      }
     }
     return false;
   }
@@ -845,7 +867,9 @@ export function StageClient({
         format: "drawlel-board",
         version: 1,
       };
-      const res = await fetch(`/api/videos/${manifestRef.current.slug}/board`, {
+      const res = await fetch(
+        `/api/videos/${encodeURIComponent(manifestRef.current.slug)}/board`,
+        {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -868,7 +892,9 @@ export function StageClient({
   const reloadFromServer = useCallback(
     async (replay = false) => {
       try {
-        const res = await fetch(`/api/videos/${manifestRef.current.slug}`);
+        const res = await fetch(
+          `/api/videos/${encodeURIComponent(manifestRef.current.slug)}`
+        );
         if (!res.ok) return;
         const data = await res.json();
         if (data.manifest && data.board) {
@@ -1529,16 +1555,17 @@ export function StageClient({
         }
       }
       pushUndo();
+      const hit = [...boardRef.current.elements]
+        .reverse()
+        .find((el) => hitTestElement(el, wx, wy));
       dragRef.current = {
         mode: "erase",
         startScreenX: sx,
         startScreenY: sy,
         startWorldX: wx,
         startWorldY: wy,
+        didMutate: Boolean(hit),
       };
-      const hit = [...boardRef.current.elements]
-        .reverse()
-        .find((el) => hitTestElement(el, wx, wy));
       if (hit) {
         hit.isDeleted = true;
         setIsDirty(true);
@@ -1764,6 +1791,7 @@ export function StageClient({
         .find((item) => hitTestElement(item, wx, wy));
       if (hit) {
         hit.isDeleted = true;
+        drag.didMutate = true;
         setIsDirty(true);
       }
       return;
@@ -1807,8 +1835,8 @@ export function StageClient({
 
   const handlePointerUp = () => {
     const drag = dragRef.current;
-    // Discard no-op undo snapshot on plain click
-    if (drag?.mode === "move" && !drag.didMutate) {
+    // Discard no-op undo snapshot on plain click or empty erase
+    if ((drag?.mode === "move" || drag?.mode === "erase") && !drag.didMutate) {
       undoStackRef.current.pop();
       syncHistoryState();
     }
@@ -2311,7 +2339,11 @@ export function StageClient({
 
       {/* Validation error strip */}
       {!cleanMode && validation.errors.length > 0 && (
-        <div className="fixed left-1/2 top-4 z-40 max-w-md -translate-x-1/2 rounded-lg border border-rose-400/40 bg-[#1a0b0d]/95 px-3.5 py-2 text-xs text-rose-100 backdrop-blur">
+        <div
+          className={`fixed left-1/2 z-40 max-w-md -translate-x-1/2 rounded-lg border border-rose-400/40 bg-[#1a0b0d]/95 px-3.5 py-2 text-xs text-rose-100 backdrop-blur ${
+            selectionCount > 0 ? "top-16" : "top-4"
+          }`}
+        >
           <strong>Validation:</strong> {validation.errors[0].message}
         </div>
       )}

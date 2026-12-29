@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { emitLiveEvent } from "@/lib/events";
+import { guardLocalRequest } from "@/lib/requestGuard";
 import { saveBoard, VideoError } from "@/lib/videos";
 
 export const dynamic = "force-dynamic";
@@ -8,9 +9,12 @@ export async function PUT(
   request: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
+  const denied = guardLocalRequest(request, { requireSameOrigin: true });
+  if (denied) return denied;
+
   try {
     const { slug } = await context.params;
-    const body = await request.json();
+    const body: unknown = await request.json();
     const result = await saveBoard(slug, body);
     emitLiveEvent({
       type: "board_updated",

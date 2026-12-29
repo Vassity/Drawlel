@@ -156,7 +156,7 @@ npm run build
 npm run start
 ```
 
-Open **`http://127.0.0.1:3777`**. Both showcase boards are ready immediately.
+Open **`http://127.0.0.1:3777`**. All 3 sample boards are ready immediately.
 
 To store private boards outside this git checkout, set `DRAWLEL_VIDEOS_DIR` (honored by the web server, `mcp/server.mjs`, and `npm run validate-video`):
 
@@ -310,21 +310,24 @@ Drawlel/
 │   ├── plans/                   # Implementation notes
 │   └── specs/                   # Design specification
 ├── mcp/
+│   ├── schematics.d.ts          # Type definitions for procedural schematics
 │   ├── schematics.mjs           # 18 procedural multi-layer futuristic schematics
 │   └── server.mjs               # Stdio MCP server (16 live tools)
 ├── public/                      # Logo mark, dark/light wordmarks & launcher icon
 ├── scripts/
 │   ├── export-showcase.mjs      # Headless Chromium real-engine PNG exporter
-│   ├── install-launcher.sh      # Linux desktop entry installer
-│   ├── launch-drawlel.sh        # One-click local launcher
+│   ├── install-launcher.mjs     # Cross-platform launcher installer (Win/macOS/Linux)
+│   ├── install-launcher.sh      # POSIX shim to install-launcher.mjs
+│   ├── launch-drawlel.mjs       # Cross-platform local server & browser launcher
+│   ├── launch-drawlel.sh        # POSIX shim to launch-drawlel.mjs
 │   └── validate-video.mjs       # CLI validator for videos/
 ├── src/
 │   ├── app/                     # Next.js App Router pages & local API routes
 │   ├── components/              # HomeClient, StageClient, PresenterNotesClient
-│   ├── engine/                  # Original HiDPI Canvas2D chalk renderer & 20 icons
-│   └── lib/                     # Types, 5 studio themes, camera math, sync, SSE, fs
+│   ├── engine/                  # Original HiDPI Canvas2D chalk renderer & 44 icons
+│   └── lib/                     # Types, 5 themes, camera, guards, shared validator, fs
 ├── tests/                       # Node native unit tests
-└── videos/                      # Git-friendly local boards (2 showcase boards included)
+└── videos/                      # Git-friendly local boards (3 sample boards included)
 ```
 
 ---
@@ -339,8 +342,9 @@ npm run mcp              # Run Drawlel MCP stdio server
 npm run typecheck        # TypeScript check (tsc --noEmit)
 npm test                 # Run unit tests (node --test)
 npm run validate-video           # Validate all boards in videos/ (add -- --minimal --rich for strict visual-first + anti-box gates)
+npm run launch           # Build if stale, start server in background & open browser
 npm run export-showcase  # Regenerate docs/assets/*.png via headless Chromium
-npm run install-launcher # Install local Linux app launcher
+npm run install-launcher # Install cross-platform desktop/CLI launcher (Win/macOS/Linux)
 ```
 
 ---

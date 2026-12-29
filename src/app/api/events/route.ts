@@ -1,8 +1,12 @@
 import { subscribeLiveEvents } from "@/lib/events";
+import { guardLocalRequest } from "@/lib/requestGuard";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  const denied = guardLocalRequest(request);
+  if (denied) return denied;
+
   const { searchParams } = new URL(request.url);
   const slugFilter = searchParams.get("slug");
   const encoder = new TextEncoder();
@@ -11,17 +15,18 @@ export async function GET(request: Request) {
 
   const stream = new ReadableStream({
     start(controller) {
+      let closed = false;
+
       const send = (payload: unknown) => {
+        if (closed) return;
         try {
           controller.enqueue(
             encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
           );
         } catch {
-          // Stream closed
+          cleanup?.();
         }
       };
-
-      send({ type: "connected", timestamp: Date.now() });
 
       const unsubscribe = subscribeLiveEvents((event) => {
         if (
@@ -35,16 +40,24 @@ export async function GET(request: Request) {
       });
 
       const keepAlive = setInterval(() => {
+        if (closed) return;
         try {
           controller.enqueue(encoder.encode(": keepalive\n\n"));
         } catch {
-          clearInterval(keepAlive);
+          cleanup?.();
         }
       }, 15000);
 
+      const onAbort = () => {
+        cleanup?.();
+      };
+
       cleanup = () => {
+        if (closed) return;
+        closed = true;
         clearInterval(keepAlive);
         unsubscribe();
+        request.signal.removeEventListener("abort", onAbort);
         try {
           controller.close();
         } catch {
@@ -52,9 +65,12 @@ export async function GET(request: Request) {
         }
       };
 
-      request.signal.addEventListener("abort", () => {
-        cleanup?.();
-      });
+      if (request.signal.aborted) {
+        cleanup();
+        return;
+      }
+      request.signal.addEventListener("abort", onAbort, { once: true });
+      send({ type: "connected", timestamp: Date.now() });
     },
     cancel() {
       cleanup?.();

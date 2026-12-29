@@ -14,6 +14,10 @@ const LAUNCH_SCRIPT = path.join(PROJECT_DIR, "scripts", "launch-drawlel.mjs");
 const MCP_SCRIPT = path.join(PROJECT_DIR, "mcp", "server.mjs");
 const ICON_SRC = path.join(PROJECT_DIR, "public", "drawlel-icon.svg");
 
+function shQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
 function installLinux() {
   const binDir = path.join(os.homedir(), ".local", "bin");
   const appDir = path.join(os.homedir(), ".local", "share", "applications");
@@ -28,7 +32,7 @@ function installLinux() {
 
   fs.writeFileSync(
     binPath,
-    `#!/usr/bin/env sh\nexec node "${LAUNCH_SCRIPT}" "$@"\n`,
+    `#!/usr/bin/env sh\nexec node ${shQuote(LAUNCH_SCRIPT)} "$@"\n`,
     { encoding: "utf8", mode: 0o755 }
   );
   fs.chmodSync(binPath, 0o755);
@@ -77,7 +81,7 @@ function installMac() {
   const binPath = path.join(binDir, "drawlel");
   fs.writeFileSync(
     binPath,
-    `#!/usr/bin/env sh\nexec "${process.execPath}" "${LAUNCH_SCRIPT}" "$@"\n`,
+    `#!/usr/bin/env sh\nexec ${shQuote(process.execPath)} ${shQuote(LAUNCH_SCRIPT)} "$@"\n`,
     { encoding: "utf8", mode: 0o755 }
   );
   fs.chmodSync(binPath, 0o755);
@@ -85,7 +89,7 @@ function installMac() {
   const launcherExec = path.join(macOsDir, "Drawlel");
   fs.writeFileSync(
     launcherExec,
-    `#!/usr/bin/env sh\nexec "${process.execPath}" "${LAUNCH_SCRIPT}"\n`,
+    `#!/usr/bin/env sh\nexec ${shQuote(process.execPath)} ${shQuote(LAUNCH_SCRIPT)}\n`,
     { encoding: "utf8", mode: 0o755 }
   );
   fs.chmodSync(launcherExec, 0o755);

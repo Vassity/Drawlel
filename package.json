@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "description": "Local-first open-source YouTube chalk whiteboard studio with HiDPI animated Canvas2D engine, 16:9 vertical scenes, hidden Presenter Notes, live MCP agent drawing, 5 studio themes, and one-click desktop launcher.",
   "license": "MIT",
   "author": "Vassity",

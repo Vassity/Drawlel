@@ -41,6 +41,7 @@ import {
   slugifyTitle,
   validateVideoData,
 } from "../src/lib/validation.ts";
+import { guardLocalRequest } from "../src/lib/requestGuard.ts";
 import {
   createStarterVideo,
   getVideosRoot,
@@ -493,4 +494,122 @@ test("validation enforces --rich anti-box rules, catches invalid paths/styles, a
   assert.equal(strict.warnings.length, 0);
   const report = analyzeBoardRichness(showcase.manifest, showcase.board);
   assert.ok(report.averageScore >= 85, `expected richness >= 85, got ${report.averageScore}`);
+});
+
+test("svgPath handles compact SVG arc flags and rejects non-binary flags", () => {
+  const compactAbs = parseSvgPath("M 0 0 A10 10 0 0120 20");
+  assert.equal(compactAbs.errors.length, 0);
+  assert.equal(compactAbs.subpaths.length, 1);
+  const lastAbs = compactAbs.subpaths[0].points.at(-1);
+  assert.ok(lastAbs && Math.abs(lastAbs[0] - 20) < 0.01 && Math.abs(lastAbs[1] - 20) < 0.01);
+
+  const compactRel = parseSvgPath("M 10 10 a5 5 0 10-3 4");
+  assert.equal(compactRel.errors.length, 0);
+  assert.equal(compactRel.subpaths.length, 1);
+  const lastRel = compactRel.subpaths[0].points.at(-1);
+  assert.ok(lastRel && Math.abs(lastRel[0] - 7) < 0.01 && Math.abs(lastRel[1] - 14) < 0.01);
+
+  const badFlag = validateSvgPath("M 0 0 A 10 10 0 2 1 20 20");
+  assert.equal(badFlag.valid, false);
+});
+
+test("validation catches duplicate IDs, invalid icons, sublayer styles, and out-of-frame elements", () => {
+  const manifest = {
+    version: 1,
+    slug: "extra-checks",
+    title: "Extra Checks",
+    aspectRatio: "16:9",
+    scenes: [
+      { id: "s1", frameId: "f1", title: "One", hookLine: "Hook", talkingPoints: ["a"], mustHitNumbers: [] },
+    ],
+  };
+  const board = {
+    format: "drawlel-board",
+    version: 1,
+    background: "#050806",
+    elements: [
+      { id: "f1", type: "frame", frameId: null, x: 0, y: 0, width: 1920, height: 1080 },
+      { id: "dup", type: "rect", frameId: "f1", x: 100, y: 100, width: 200, height: 120, icon: "not-an-icon", accentBar: "bottom", iconPlacement: "diagonal" },
+      { id: "dup", type: "rect", frameId: "f1", x: 1900, y: 100, width: 200, height: 120 },
+      { id: "p1", type: "path", frameId: "f1", x: 100, y: 300, width: 200, height: 200, paths: [{ d: "M 0 0 L 10 10", fillStyle: "sparkle", pulseStyle: "zigzag" }] },
+    ],
+  };
+
+  const res = validateVideoData(manifest, board);
+  assert.equal(res.valid, false);
+  assert.ok(res.errors.some((e) => e.code === "ELEMENT_ID_DUPLICATE"));
+  assert.ok(res.errors.some((e) => e.code === "ICON_INVALID"));
+  assert.ok(res.errors.some((e) => e.code === "ACCENT_BAR_INVALID"));
+  assert.ok(res.errors.some((e) => e.code === "ICON_PLACEMENT_INVALID"));
+  assert.ok(res.errors.some((e) => e.code === "FILL_STYLE_INVALID"));
+  assert.ok(res.errors.some((e) => e.code === "PULSE_STYLE_INVALID"));
+  assert.ok(res.warnings.some((w) => w.code === "ELEMENT_OUTSIDE_FRAME"));
+});
+
+test("guardLocalRequest permits loopback and blocks DNS rebinding or cross-origin CSRF", () => {
+  const req = (headers: Record<string, string>) =>
+    new Request("http://127.0.0.1:3777/api/videos", { method: "POST", headers });
+
+  assert.equal(guardLocalRequest(req({ host: "127.0.0.1:3777" }), { requireSameOrigin: true }), null);
+  assert.equal(
+    guardLocalRequest(req({ host: "127.0.0.1:3777", origin: "http://127.0.0.1:3777" }), { requireSameOrigin: true }),
+    null
+  );
+  assert.equal(
+    guardLocalRequest(req({ host: "localhost:3777", origin: "http://localhost:3777" }), { requireSameOrigin: true }),
+    null
+  );
+  assert.equal(
+    guardLocalRequest(req({ host: "[::1]:3777", origin: "http://[::1]:3777" }), { requireSameOrigin: true }),
+    null
+  );
+
+  assert.equal(guardLocalRequest(req({ host: "evil.example:3777" }))?.status, 403);
+  assert.equal(guardLocalRequest(req({ host: "127.0.0.1@evil.example" }))?.status, 403);
+  assert.equal(
+    guardLocalRequest(req({ host: "127.0.0.1:3777", origin: "https://evil.example" }), { requireSameOrigin: true })?.status,
+    403
+  );
+  assert.equal(
+    guardLocalRequest(req({ host: "127.0.0.1:3777", origin: "null" }), { requireSameOrigin: true })?.status,
+    403
+  );
+  assert.equal(
+    guardLocalRequest(req({ host: "127.0.0.1:3777", origin: "http://127.0.0.1:9999" }), { requireSameOrigin: true })?.status,
+    403
+  );
+});
+
+test("filesystem helpers block symlink escapes, duplicate creates, and non-object elements", async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "drawlel-sec-"));
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), "drawlel-out-"));
+  try {
+    await createStarterVideo("Alpha", "alpha", tmpRoot);
+    await assert.rejects(
+      () => createStarterVideo("Alpha Two", "alpha", tmpRoot),
+      (err: unknown) => err instanceof VideoError && err.status === 409
+    );
+
+    await assert.rejects(
+      () => saveBoard("alpha", { format: "drawlel-board", elements: [null] }, tmpRoot),
+      (err: unknown) => err instanceof VideoError && err.status === 400
+    );
+
+    await fs.symlink(outside, path.join(tmpRoot, "escaped-link"));
+    await assert.rejects(
+      () => loadVideo("escaped-link", tmpRoot),
+      (err: unknown) => err instanceof VideoError && err.status === 400
+    );
+    const listed = await listVideos(tmpRoot);
+    assert.deepEqual(listed.map((v) => v.slug), ["alpha"]);
+
+    // Prototype property names must not resolve to JS functions in schematics
+    const built = buildSchematic("hub-orbit", { accent: "constructor", prefix: "proto" });
+    for (const el of built.elements) {
+      assert.notEqual(typeof el.stroke, "function");
+    }
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+    await fs.rm(outside, { recursive: true, force: true });
+  }
 });

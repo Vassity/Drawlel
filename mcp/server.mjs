@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,7 @@ import {
   VALID_VISUAL_STYLES,
 } from "../src/lib/richness.mjs";
 import { validateSvgPath } from "../src/lib/svgPath.mjs";
+import { isValidSlug } from "../src/lib/validateCore.mjs";
 import { buildSchematic, SCHEMATIC_CATALOG } from "./schematics.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -23,7 +25,6 @@ const VIDEOS_ROOT = process.env.DRAWLEL_VIDEOS_DIR
   : path.join(PROJECT_ROOT, "videos");
 const DRAWLEL_URL = (process.env.DRAWLEL_URL || "http://127.0.0.1:3777").replace(/\/+$/, "");
 
-const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const FRAME_W = 1920;
 const FRAME_H = 1080;
 const FRAME_GAP = 680;
@@ -43,7 +44,7 @@ const PALETTE = {
 };
 
 function assertSlug(slug) {
-  if (!SLUG_RE.test(slug)) {
+  if (!isValidSlug(slug)) {
     throw new Error(`Invalid slug "${slug}". Use lowercase letters, numbers, and hyphens.`);
   }
   const dir = path.resolve(VIDEOS_ROOT, slug);
@@ -53,15 +54,35 @@ function assertSlug(slug) {
   return dir;
 }
 
+async function assertExistingBoardDir(slug) {
+  const dir = assertSlug(slug);
+  const [realRoot, realDir] = await Promise.all([
+    fs.realpath(path.resolve(VIDEOS_ROOT)),
+    fs.realpath(dir),
+  ]);
+  if (path.dirname(realDir) !== realRoot) {
+    throw new Error("Invalid path: symlink escapes videos directory.");
+  }
+  return realDir;
+}
+
 async function readJson(filePath) {
   return JSON.parse(await fs.readFile(filePath, "utf8"));
 }
 
 async function atomicWriteJson(filePath, data) {
   const dir = path.dirname(filePath);
-  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`);
-  await fs.writeFile(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
-  await fs.rename(tmp, filePath);
+  const tmp = path.join(
+    dir,
+    `.${path.basename(filePath)}.${process.pid}.${crypto.randomUUID()}.tmp`
+  );
+  try {
+    await fs.writeFile(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
+    await fs.rename(tmp, filePath);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 async function notifyBrowser(slug, payload) {
@@ -78,7 +99,7 @@ async function notifyBrowser(slug, payload) {
 }
 
 async function loadBoardPair(slug) {
-  const dir = assertSlug(slug);
+  const dir = await assertExistingBoardDir(slug);
   const [manifest, board] = await Promise.all([
     readJson(path.join(dir, "scenes.json")),
     readJson(path.join(dir, "board.drawlel.json")),
@@ -225,7 +246,9 @@ server.registerTool(
     }
     const boards = [];
     for (const entry of entries) {
-      if (!entry.isDirectory() || !SLUG_RE.test(entry.name)) continue;
+      if ((!entry.isDirectory() && !entry.isSymbolicLink()) || !isValidSlug(entry.name)) {
+        continue;
+      }
       try {
         const { manifest, board } = await loadBoardPair(entry.name);
         boards.push({
@@ -258,7 +281,15 @@ server.registerTool(
   },
   async ({ slug, title, subtitle, visualStyle, dustMotes }) => {
     const dir = assertSlug(slug);
-    await fs.mkdir(dir, { recursive: true });
+    await fs.mkdir(VIDEOS_ROOT, { recursive: true });
+    try {
+      await fs.mkdir(dir, { recursive: false });
+    } catch (err) {
+      if (err?.code === "EEXIST") {
+        throw new Error(`Board "${slug}" already exists.`);
+      }
+      throw err;
+    }
     const now = new Date().toISOString();
     const manifest = {
       version: 1,
@@ -282,10 +313,15 @@ server.registerTool(
       dustMotes: dustMotes ?? true,
       elements: [],
     };
-    await Promise.all([
-      atomicWriteJson(path.join(dir, "scenes.json"), manifest),
-      atomicWriteJson(path.join(dir, "board.drawlel.json"), board),
-    ]);
+    try {
+      await Promise.all([
+        atomicWriteJson(path.join(dir, "scenes.json"), manifest),
+        atomicWriteJson(path.join(dir, "board.drawlel.json"), board),
+      ]);
+    } catch (err) {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      throw err;
+    }
     await notifyBrowser(slug, { type: "board_updated", replay: false });
     return textResult({
       ok: true,
@@ -329,8 +365,19 @@ server.registerTool(
   async ({ slug, title, subtitle, accent, backdrop, durationSec, hookLine, talkingPoints, mustHitNumbers, visualCue }) => {
     const { dir, manifest, board } = await loadBoardPair(slug);
     const idx = manifest.scenes.length;
-    const frameId = `frame-${String(idx + 1).padStart(2, "0")}`;
-    const sceneId = `scene-${String(idx + 1).padStart(2, "0")}-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32)}`;
+    let maxFrameNum = 0;
+    for (const el of board.elements) {
+      const m = el?.type === "frame" && typeof el.id === "string"
+        ? el.id.match(/^frame-(\d+)$/)
+        : null;
+      if (m) maxFrameNum = Math.max(maxFrameNum, Number.parseInt(m[1], 10));
+    }
+    const nextNum = Math.max(idx + 1, maxFrameNum + 1);
+    const frameId = `frame-${String(nextNum).padStart(2, "0")}`;
+    const titleSlug =
+      title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) ||
+      "scene";
+    const sceneId = `scene-${String(nextNum).padStart(2, "0")}-${titleSlug}`;
     const x0 = 0;
     const y0 = idx * STRIDE_Y;
     const themeColor = PALETTE[accent ?? "green"].stroke;
@@ -465,6 +512,23 @@ server.registerTool(
 
     const addedIds = [];
     elements.forEach((raw, idx) => {
+      if (raw.type === "path") {
+        const list =
+          Array.isArray(raw.paths) && raw.paths.length > 0
+            ? raw.paths.map((p) => p.d)
+            : raw.d
+              ? [raw.d]
+              : [];
+        if (list.length === 0) {
+          throw new Error(`Path element at index ${idx} requires non-empty \`d\` or \`paths\`.`);
+        }
+        for (const dStr of list) {
+          const res = validateSvgPath(dStr);
+          if (!res.valid) {
+            throw new Error(`Invalid SVG path at index ${idx}: ${res.errors.join("; ")}`);
+          }
+        }
+      }
       const id = raw.id || randId(raw.type);
       const el = {
         ...raw,

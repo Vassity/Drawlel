@@ -19,7 +19,7 @@ const COLORS = {
 
 function resolveColor(c, fallback = COLORS.green) {
   if (!c) return fallback;
-  if (COLORS[c]) return COLORS[c];
+  if (typeof c === "string" && Object.hasOwn(COLORS, c)) return COLORS[c];
   return c;
 }
 

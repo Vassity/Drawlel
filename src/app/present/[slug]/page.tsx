@@ -33,15 +33,15 @@ export default async function PresentPage({
           ? err.message
           : "Unable to load video board.";
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0d1117] p-6 text-[#eef2f7]">
-        <div className="max-w-md rounded-xl border border-rose-500/30 bg-[#131922] p-6 text-center">
+      <div className="flex min-h-screen items-center justify-center bg-[#050806] p-6 text-[#f4f7f5]">
+        <div className="max-w-md rounded-xl border border-rose-500/30 bg-[#0b100d] p-6 text-center">
           <h1 className="text-lg font-semibold text-rose-200">
             Could not open board
           </h1>
           <p className="mt-2 text-sm text-slate-400">{message}</p>
           <Link
             href="/"
-            className="mt-5 inline-block rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-[#0d1117] hover:bg-sky-400"
+            className="mt-5 inline-block rounded-lg bg-[#4ade80] px-4 py-2 text-xs font-semibold text-[#050806] hover:bg-[#86efac]"
           >
             Back to Video Boards
           </Link>

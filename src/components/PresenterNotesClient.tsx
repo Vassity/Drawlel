@@ -37,6 +37,8 @@ export function PresenterNotesClient({
   const syncBusRef = useRef<SyncBus | null>(null);
   const clientIdRef = useRef<string>("");
   const lastStageSeenRef = useRef<number>(0);
+  const scenesLengthRef = useRef<number>(scenes.length);
+  scenesLengthRef.current = scenes.length;
 
   const [sceneIndex, setSceneIndex] = useState(0);
   const [stageConnected, setStageConnected] = useState(false);
@@ -72,7 +74,7 @@ export function PresenterNotesClient({
           sceneIndex?: number;
         };
         if (msg.type === "board_updated") {
-          const res = await fetch(`/api/videos/${manifest.slug}`);
+          const res = await fetch(`/api/videos/${encodeURIComponent(manifest.slug)}`);
           if (res.ok) {
             const data = await res.json();
             if (data.manifest) {
@@ -86,14 +88,16 @@ export function PresenterNotesClient({
           msg.type === "scene_changed" &&
           typeof msg.sceneIndex === "number"
         ) {
-          setSceneIndex(Math.max(0, Math.min(scenes.length - 1, msg.sceneIndex)));
+          setSceneIndex(
+            Math.max(0, Math.min(scenesLengthRef.current - 1, msg.sceneIndex))
+          );
         }
       } catch {
         // ignore malformed event
       }
     };
     return () => source.close();
-  }, [manifest.slug, scenes.length]);
+  }, [manifest.slug]);
 
   // Dual-window sync with Stage window
   useEffect(() => {
@@ -180,8 +184,20 @@ export function PresenterNotesClient({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [sceneIndex, scenes.length, sendNavigate]);
 
-  const active = scenes[Math.min(sceneIndex, scenes.length - 1)];
+  const active = scenes[Math.min(sceneIndex, Math.max(0, scenes.length - 1))];
   const nextScene = scenes[sceneIndex + 1];
+
+  if (!active) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#050806] p-6 text-[#f4f7f5]">
+        <div className="max-w-sm rounded-xl border border-[#1d2922] bg-[#0b100d] p-6 text-center">
+          <p className="text-sm font-medium text-slate-200">
+            No scenes in this board yet.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-[#050806] text-[#f4f7f5]">
@@ -199,7 +215,7 @@ export function PresenterNotesClient({
           <div className="mt-0.5 flex items-center gap-2">
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                stageConnected ? "text-teal-300" : "text-amber-300"
+                stageConnected ? "text-[#4ade80]" : "text-amber-300"
               }`}
             >
               <span
@@ -289,7 +305,7 @@ export function PresenterNotesClient({
         </div>
 
         {active.hookLine && (
-          <section className="rounded-xl border border-sky-400/25 border-l-4 border-l-[#4ade80] bg-[#0b100d] px-5 py-4">
+          <section className="rounded-xl border border-[#4ade80]/25 border-l-4 border-l-[#4ade80] bg-[#0b100d] px-5 py-4">
             <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-widest text-[#4ade80]">
               Opening Hook
             </p>
@@ -387,7 +403,7 @@ export function PresenterNotesClient({
                 Up next: <span className="text-slate-300">{nextScene.title}</span>
               </p>
             ) : (
-              <p className="text-[11px] text-teal-400/80">Final scene</p>
+              <p className="text-[11px] text-[#4ade80]/80">Final scene</p>
             )}
           </div>
 
@@ -395,7 +411,7 @@ export function PresenterNotesClient({
             type="button"
             onClick={() => sendNavigate(sceneIndex + 1)}
             disabled={sceneIndex >= scenes.length - 1}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4ade80] px-3.5 py-2 text-xs font-semibold text-[#080d0a] transition hover:bg-sky-300 disabled:opacity-30"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4ade80] px-3.5 py-2 text-xs font-semibold text-[#080d0a] transition hover:bg-[#86efac] disabled:opacity-30"
           >
             Next
             <ChevronRight className="h-4 w-4" />

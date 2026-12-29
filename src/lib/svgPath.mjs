@@ -129,7 +129,7 @@ export function parseSvgPath(d) {
   }
 
   // Detect obviously illegal characters outside SVG path syntax
-  if (/[^a-zA-Z0-9eE+\-.,\s]/.test(d)) {
+  if (/[^a-zA-Z0-9+\-.,\s]/.test(d)) {
     return {
       subpaths,
       errors: ["Path data `d` contains unexpected characters."],
@@ -161,7 +161,18 @@ export function parseSvgPath(d) {
     return val;
   };
 
-  const hasMoreNumbers = () => idx < tokens.length && !isCmd(tokens[idx]);
+  const readFlag = () => {
+    if (idx >= tokens.length || isCmd(tokens[idx])) return null;
+    const tok = tokens[idx];
+    const ch = tok[0];
+    if (ch !== "0" && ch !== "1") return null;
+    if (tok.length > 1) {
+      tokens[idx] = tok.slice(1);
+    } else {
+      idx++;
+    }
+    return ch === "1" ? 1 : 0;
+  };
 
   const startSubpath = (x, y) => {
     current = { points: [[x, y]], closed: false };
@@ -227,7 +238,6 @@ export function parseSvgPath(d) {
       cy = rel ? cy + y : y;
       current.points.push([cx, cy]);
       prevCmd = upper;
-      if (!hasMoreNumbers()) continue;
       continue;
     }
 
@@ -340,7 +350,7 @@ export function parseSvgPath(d) {
     if (upper === "A") {
       const rx = readNum(), ry = readNum();
       const rot = readNum();
-      const large = readNum(), sweep = readNum();
+      const large = readFlag(), sweep = readFlag();
       const x = readNum(), y = readNum();
       if ([rx, ry, rot, large, sweep, x, y].some((v) => v === null)) {
         errors.push(`Command "${cmd}" expects 7 numeric values.`);
@@ -349,7 +359,7 @@ export function parseSvgPath(d) {
       ensureSubpath();
       const nx = rel ? cx + x : x;
       const ny = rel ? cy + y : y;
-      sampleArc(cx, cy, rx, ry, rot, large ? 1 : 0, sweep ? 1 : 0, nx, ny, current.points);
+      sampleArc(cx, cy, rx, ry, rot, large, sweep, nx, ny, current.points);
       cx = nx;
       cy = ny;
       prevCmd = upper;

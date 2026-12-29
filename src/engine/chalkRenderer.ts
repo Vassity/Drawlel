@@ -981,7 +981,12 @@ function formatChartNum(val: number, unit = ""): string {
 }
 
 function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace("#", "");
+  const trimmed = hex.trim();
+  const rgbMatch = trimmed.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (rgbMatch) {
+    return `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, ${alpha})`;
+  }
+  const clean = trimmed.replace("#", "");
   if (clean.length === 3) {
     const r = Number.parseInt(clean[0] + clean[0], 16);
     const g = Number.parseInt(clean[1] + clean[1], 16);
@@ -998,7 +1003,7 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 function niceMaxValue(rawMax: number): number {
-  if (rawMax <= 0) return 10;
+  if (!Number.isFinite(rawMax) || rawMax <= 0) return 10;
   if (rawMax <= 10) return Math.ceil(rawMax);
   if (rawMax <= 50) return Math.ceil(rawMax / 10) * 10;
   if (rawMax <= 100) return Math.ceil(rawMax / 20) * 20;
@@ -1294,7 +1299,7 @@ function drawGraph(
   strokeChalkPolyline(ctx, yAxis, axisColor, 2.2, 0.9, seed + 5);
 
   if (el.graphType === "bars" && seriesList.length > 0) {
-    const count = Math.max(1, seriesList[0].values.length);
+    const count = Math.max(1, ...seriesList.map((s) => s.values.length));
     const groupW = gw / count;
     const barW = Math.min(82, (groupW * 0.66) / seriesList.length);
     const peakIdx =
@@ -3009,8 +3014,15 @@ export function renderDrawlelScene(
           iconColor: el.iconColor
             ? adaptColorForTheme(el.iconColor, true)
             : undefined,
+          gradientTo: el.gradientTo
+            ? adaptColorForTheme(el.gradientTo, true)
+            : undefined,
+          secondaryColor: el.secondaryColor
+            ? adaptColorForTheme(el.secondaryColor, true)
+            : undefined,
           fill:
-            el.fill && (el.fill === "#050806" || el.fill === "#0c1118")
+            el.fill &&
+            ["#050806", "#0b120e", "#0c1118"].includes(el.fill.toLowerCase())
               ? "#f6f4ef"
               : el.fill,
           graphSeries: el.graphSeries?.map((s) => ({
@@ -3041,7 +3053,7 @@ export function renderDrawlelScene(
             : el.textColor,
       };
       drawElement(ctx, renderEl, 1, {
-        ...opts,
+        ...effectiveOpts,
         loopsEnabled: false,
         arrowEffectsEnabled: false,
       });
@@ -3245,8 +3257,8 @@ export function renderDrawlelScene(
       const mx = ((m.x + m.vx * t + 10) % 1) * viewportW;
       const my = ((m.y + m.vy * t + 10) % 1) * viewportH;
       const twinkle = 0.65 + 0.35 * Math.sin(t * 1.4 + m.phase);
-      ctx.globalAlpha = m.alpha * twinkle;
-      ctx.fillStyle = "#e6f2eb";
+      ctx.globalAlpha = effectiveOpts.isLight ? m.alpha * 0.6 * twinkle : m.alpha * twinkle;
+      ctx.fillStyle = effectiveOpts.isLight ? "#57534e" : "#e6f2eb";
       ctx.beginPath();
       ctx.arc(mx, my, m.size, 0, Math.PI * 2);
       ctx.fill();

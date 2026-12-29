@@ -30,9 +30,9 @@ All four commands must pass with zero errors and zero warnings.
 
 - **Chalk icons** — add minimal vector line-art icons in `src/engine/chalkIcons.ts` and expose them in `src/lib/types.ts` + `mcp/server.mjs`.
 - **Studio themes** — add cohesive palettes in `src/lib/theme.ts` (verify readable contrast for both cards and graphs).
-- **Example boards** — contribute validated vertical 16:9 example boards under `videos/<slug>/` (`npm run validate-video <slug>`).
+- **Example boards** — contribute validated vertical 16:9 example boards under `videos/<slug>/` (`npm run validate-video -- --minimal --rich <slug>`).
 - **MCP helpers** — improve live agent drawing ergonomics in `mcp/server.mjs`.
-- **Cross-platform launchers** — macOS or Windows launcher equivalents alongside `scripts/launch-drawlel.sh`.
+- **Cross-platform launchers** — refine Windows, macOS, or Linux launcher ergonomics in `scripts/launch-drawlel.mjs` and `scripts/install-launcher.mjs`.
 
 ## Privacy & Cleanliness Guidelines
 

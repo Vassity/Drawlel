@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -55,6 +56,27 @@ export function resolveVideoDir(slug: string, rootDir?: string): string {
   return dir;
 }
 
+async function assertExistingVideoDir(dir: string, rootDir?: string): Promise<string> {
+  const root = path.resolve(/*turbopackIgnore: true*/ getVideosRoot(rootDir));
+  let realRoot: string;
+  let realDir: string;
+  try {
+    [realRoot, realDir] = await Promise.all([
+      fs.realpath(/*turbopackIgnore: true*/ root),
+      fs.realpath(/*turbopackIgnore: true*/ dir),
+    ]);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new VideoError("Video does not exist.", 404);
+    }
+    throw err;
+  }
+  if (path.dirname(realDir) !== realRoot) {
+    throw new VideoError("Invalid video path.", 400);
+  }
+  return realDir;
+}
+
 async function readJsonFile(filePath: string): Promise<unknown> {
   const raw = await fs.readFile(filePath, "utf8");
   return JSON.parse(raw);
@@ -64,19 +86,28 @@ async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
   const dir = path.dirname(filePath);
   const tmpPath = path.join(
     dir,
-    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`
+    `.${path.basename(filePath)}.${process.pid}.${crypto.randomUUID()}.tmp`
   );
-  await fs.writeFile(tmpPath, JSON.stringify(data, null, 2) + "\n", "utf8");
-  await fs.rename(tmpPath, filePath);
+  try {
+    await fs.writeFile(tmpPath, JSON.stringify(data, null, 2) + "\n", "utf8");
+    await fs.rename(tmpPath, filePath);
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => {});
+    throw err;
+  }
 }
 
 export async function listVideos(rootDir?: string): Promise<VideoSummary[]> {
-  const root = getVideosRoot(rootDir);
+  const root = path.resolve(/*turbopackIgnore: true*/ getVideosRoot(rootDir));
+  let realRoot: string;
   let entries;
   try {
-    entries = await fs.readdir(/*turbopackIgnore: true*/ root, {
-      withFileTypes: true,
-    });
+    [realRoot, entries] = await Promise.all([
+      fs.realpath(/*turbopackIgnore: true*/ root),
+      fs.readdir(/*turbopackIgnore: true*/ root, {
+        withFileTypes: true,
+      }),
+    ]);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       return [];
@@ -87,10 +118,19 @@ export async function listVideos(rootDir?: string): Promise<VideoSummary[]> {
   const summaries: VideoSummary[] = [];
 
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     if (!isValidSlug(entry.name)) continue;
 
-    const dir = path.join(/*turbopackIgnore: true*/ root, entry.name);
+    const candidateDir = path.join(/*turbopackIgnore: true*/ root, entry.name);
+    let dir: string;
+    try {
+      dir = await fs.realpath(/*turbopackIgnore: true*/ candidateDir);
+      if (path.dirname(dir) !== realRoot) continue;
+      const stat = await fs.stat(/*turbopackIgnore: true*/ dir);
+      if (!stat.isDirectory()) continue;
+    } catch {
+      continue;
+    }
     const scenesPath = path.join(dir, SCENES_FILENAME);
     const boardPath = path.join(dir, BOARD_FILENAME);
 
@@ -149,7 +189,19 @@ export async function loadVideo(
   slug: string,
   rootDir?: string
 ): Promise<LoadedVideo> {
-  const dir = resolveVideoDir(slug, rootDir);
+  const rawDir = resolveVideoDir(slug, rootDir);
+  let dir: string;
+  try {
+    dir = await assertExistingVideoDir(rawDir, rootDir);
+  } catch (err) {
+    if (err instanceof VideoError && err.status === 404) {
+      throw new VideoError(
+        `Video "${slug}" is missing ${SCENES_FILENAME} or ${BOARD_FILENAME}.`,
+        404
+      );
+    }
+    throw err;
+  }
   const scenesPath = path.join(dir, SCENES_FILENAME);
   const boardPath = path.join(dir, BOARD_FILENAME);
 
@@ -197,16 +249,25 @@ export async function saveBoard(
   boardInput: unknown,
   rootDir?: string
 ): Promise<{ savedAt: string; elementCount: number }> {
-  const dir = resolveVideoDir(slug, rootDir);
+  const rawDir = resolveVideoDir(slug, rootDir);
+  let dir: string;
   try {
-    await fs.access(dir);
-  } catch {
-    throw new VideoError(`Video "${slug}" does not exist.`, 404);
+    dir = await assertExistingVideoDir(rawDir, rootDir);
+  } catch (err) {
+    if (err instanceof VideoError && err.status === 404) {
+      throw new VideoError(`Video "${slug}" does not exist.`, 404);
+    }
+    throw err;
   }
 
-  if (!isBoardShape(boardInput)) {
+  if (
+    !isBoardShape(boardInput) ||
+    !boardInput.elements.every(
+      (el) => el !== null && typeof el === "object" && !Array.isArray(el)
+    )
+  ) {
     throw new VideoError(
-      'Invalid board payload: expected { format: "drawlel-board", elements: [...] }.',
+      'Invalid board payload: expected { format: "drawlel-board", elements: [object, ...] }.',
       400
     );
   }
@@ -236,11 +297,15 @@ export async function saveManifest(
   manifest: VideoManifest,
   rootDir?: string
 ): Promise<{ savedAt: string }> {
-  const dir = resolveVideoDir(slug, rootDir);
+  const rawDir = resolveVideoDir(slug, rootDir);
+  let dir: string;
   try {
-    await fs.access(dir);
-  } catch {
-    throw new VideoError(`Video "${slug}" does not exist.`, 404);
+    dir = await assertExistingVideoDir(rawDir, rootDir);
+  } catch (err) {
+    if (err instanceof VideoError && err.status === 404) {
+      throw new VideoError(`Video "${slug}" does not exist.`, 404);
+    }
+    throw err;
   }
   const savedAt = new Date().toISOString();
   await atomicWriteJson(path.join(dir, SCENES_FILENAME), {
@@ -262,16 +327,18 @@ export async function createStarterVideo(
   const slug = requestedSlug?.trim()
     ? requestedSlug.trim()
     : slugifyTitle(cleanTitle);
+  const root = path.resolve(/*turbopackIgnore: true*/ getVideosRoot(rootDir));
   const dir = resolveVideoDir(slug, rootDir);
 
+  await fs.mkdir(/*turbopackIgnore: true*/ root, { recursive: true });
   try {
-    await fs.access(dir);
-    throw new VideoError(`Video "${slug}" already exists.`, 409);
+    await fs.mkdir(/*turbopackIgnore: true*/ dir, { recursive: false });
   } catch (err) {
-    if (err instanceof VideoError) throw err;
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new VideoError(`Video "${slug}" already exists.`, 409);
+    }
+    throw err;
   }
-
-  await fs.mkdir(dir, { recursive: true });
   const now = new Date().toISOString();
   const strideY = DEFAULT_FRAME_HEIGHT + DEFAULT_FRAME_GAP;
 
@@ -403,10 +470,15 @@ export async function createStarterVideo(
     elements,
   };
 
-  await Promise.all([
-    atomicWriteJson(path.join(dir, SCENES_FILENAME), manifest),
-    atomicWriteJson(path.join(dir, BOARD_FILENAME), board),
-  ]);
+  try {
+    await Promise.all([
+      atomicWriteJson(path.join(dir, SCENES_FILENAME), manifest),
+      atomicWriteJson(path.join(dir, BOARD_FILENAME), board),
+    ]);
+  } catch (err) {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
 
   return {
     manifest,

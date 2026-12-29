@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { emitLiveEvent } from "@/lib/events";
+import { guardLocalRequest } from "@/lib/requestGuard";
 import { createStarterVideo, listVideos, VideoError } from "@/lib/videos";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = guardLocalRequest(request);
+  if (denied) return denied;
+
   try {
     const videos = await listVideos();
     return NextResponse.json({ videos });
@@ -17,9 +21,32 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const denied = guardLocalRequest(request, { requireSameOrigin: true });
+  if (denied) return denied;
+
   try {
-    const body = (await request.json()) as { title?: string; slug?: string };
-    const created = await createStarterVideo(body?.title ?? "", body?.slug);
+    const body: unknown = await request.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: "Request body must be a JSON object." },
+        { status: 400 }
+      );
+    }
+    const { title, slug } = body as { title?: unknown; slug?: unknown };
+    if (typeof title !== "string") {
+      return NextResponse.json(
+        { error: "Video title must be a string." },
+        { status: 400 }
+      );
+    }
+    if (slug !== undefined && typeof slug !== "string") {
+      return NextResponse.json(
+        { error: "Video slug must be a string." },
+        { status: 400 }
+      );
+    }
+
+    const created = await createStarterVideo(title, slug);
     emitLiveEvent({
       type: "board_list_changed",
       slug: created.manifest.slug,
@@ -36,6 +63,12 @@ export async function POST(request: Request) {
   } catch (err) {
     if (err instanceof VideoError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "Request body must be valid JSON." },
+        { status: 400 }
+      );
     }
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to create video." },

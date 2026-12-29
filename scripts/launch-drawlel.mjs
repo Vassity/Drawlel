@@ -59,7 +59,12 @@ function loadEnvFile(envFile) {
 
 loadEnvFile(path.join(getConfigDir(), "env"));
 
-const PORT = String(process.env.DRAWLEL_PORT || "3777");
+const RAW_PORT = String(process.env.DRAWLEL_PORT || "3777").trim();
+const PORT_NUM = Number(RAW_PORT);
+if (!Number.isInteger(PORT_NUM) || PORT_NUM < 1 || PORT_NUM > 65535) {
+  throw new Error(`Invalid DRAWLEL_PORT "${RAW_PORT}". Expected an integer between 1 and 65535.`);
+}
+const PORT = String(PORT_NUM);
 const HOST = "127.0.0.1";
 const URL = `http://${HOST}:${PORT}`;
 const CACHE_DIR = getCacheDir();
@@ -147,7 +152,10 @@ async function stopServer() {
     // ignore
   }
   if (stopped) {
-    await new Promise((r) => setTimeout(r, 500));
+    for (let i = 0; i < 30; i++) {
+      if (!Number.isInteger(pid) || pid <= 0 || !isPidAlive(pid)) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
     console.log(`Stopped Drawlel server on port ${PORT}.`);
   }
 }
@@ -185,11 +193,17 @@ function runBuild() {
   return new Promise((resolve, reject) => {
     const logFd = fs.openSync(LOG_FILE, "a");
     fs.writeSync(logFd, `[${new Date().toISOString()}] Building Drawlel...\n`);
-    const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-    const child = spawn(npmCmd, ["run", "build"], {
+    let nextBin;
+    try {
+      nextBin = resolveNextBin();
+    } catch (err) {
+      fs.closeSync(logFd);
+      reject(err);
+      return;
+    }
+    const child = spawn(process.execPath, [nextBin, "build"], {
       cwd: PROJECT_DIR,
       stdio: ["ignore", logFd, logFd],
-      shell: process.platform === "win32",
       windowsHide: true,
     });
     child.on("error", (err) => {
